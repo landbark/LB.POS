@@ -113,6 +113,8 @@ export default function VisitDetail({
   const [followUpTime, setFollowUpTime] = useState('')
   // เพิ่มทุกครั้งที่ตั้งนัดสำเร็จ ให้ช่องเวลาโหลดจำนวนนัดใหม่
   const [apptReload, setApptReload] = useState(0)
+  // นัดติดตามล่าสุดที่เพิ่งตั้งจากหน้านี้ — โชว์ปุ่มพิมพ์ใบนัดต่อได้ทันที
+  const [lastApptId, setLastApptId] = useState<string | null>(null)
   const [form, setForm] = useState({
     weight: visit.weight?.toString() ?? '',
     temperature: visit.temperature?.toString() ?? '',
@@ -445,6 +447,7 @@ export default function VisitDetail({
 
     // แจ้งเจ้าของทาง Telegram — ล้มเหลวก็ไม่เป็นไร นัดบันทึกไปแล้ว
     if (created) {
+      setLastApptId(created.id)
       fetch('/api/notify/appointment-created', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1092,6 +1095,15 @@ export default function VisitDetail({
                   : 'ตั้งนัด — เลือกเวลาก่อน'}
             </button>
           </div>
+        )}
+        {lastApptId && (
+          <a
+            href={`/print/appointment/${lastApptId}`}
+            target="_blank"
+            className="inline-flex items-center gap-1.5 border border-gray-300 text-gray-700 text-sm px-3 py-2 rounded-lg hover:bg-gray-50"
+          >
+            <Printer size={15} /> พิมพ์ใบนัด (สติกเกอร์)
+          </a>
         )}
       </div>
       </fieldset>

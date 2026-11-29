@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useLookup } from '@/lib/use-lookup'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { ChevronLeft, ChevronRight, Plus, X, Phone, RotateCcw } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, X, Phone, RotateCcw, Printer } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
 import AppointmentSlotPicker from '@/components/AppointmentSlotPicker'
@@ -417,6 +417,15 @@ export default function AppointmentsClient({
                       <button onClick={() => setStatus(a, 'done')} className="text-xs px-2 py-1 rounded border border-gray-200 text-gray-600 hover:bg-gray-50">มาแล้ว</button>
                       <button onClick={() => setStatus(a, 'missed')} className="text-xs px-2 py-1 rounded border border-gray-200 text-gray-600 hover:bg-gray-50">ไม่มา</button>
                       <button onClick={() => setStatus(a, 'cancelled')} className="text-xs px-2 py-1 rounded border border-gray-200 text-gray-600 hover:bg-gray-50">ยกเลิก</button>
+                      {/* ใบนัดพิมพ์ลงสติกเกอร์ 80×50 ให้ลูกค้าเอากลับบ้าน */}
+                      <a
+                        href={`/print/appointment/${a.id}`}
+                        target="_blank"
+                        title="พิมพ์ใบนัดลงสติกเกอร์"
+                        className="ml-auto inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-gray-200 text-gray-600 hover:bg-gray-50"
+                      >
+                        <Printer size={12} /> ใบนัด
+                      </a>
                     </>
                   ) : (
                     <>
