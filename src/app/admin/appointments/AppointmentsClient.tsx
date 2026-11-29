@@ -401,7 +401,7 @@ export default function AppointmentsClient({
         <div>
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-sm font-semibold text-gray-700">
-              {new Date(selectedDate).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long' })}
+              {new Date(selectedDate).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
             </h2>
             <button onClick={() => openNew(selectedDate)} className="text-xs text-blue-600 hover:text-blue-700 font-medium flex items-center gap-1">
               <Plus size={13} /> เพิ่ม
