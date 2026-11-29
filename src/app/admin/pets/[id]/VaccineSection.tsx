@@ -1,19 +1,31 @@
 'use client'
 
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { CalendarCheck, Check, Plus, Syringe, Trash2, X } from 'lucide-react'
+import { CalendarCheck, CalendarPlus, Check, Plus, Printer, Syringe, Trash2, X } from 'lucide-react'
 import toast from 'react-hot-toast'
 import type { PetVaccination, Vaccine } from '@/lib/types'
 import { addDaysISO, dueVaccinations, OVERDUE_GRACE_DAYS } from '@/lib/vaccines'
 import VaccineSelect from '@/components/VaccineSelect'
 import { confirmDialog } from '@/lib/confirm'
+import AppointmentSlotPicker from '@/components/AppointmentSlotPicker'
 
 const inputClass = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 const labelClass = 'block text-xs font-medium text-gray-600 mb-1'
 const fmtDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })
 const todayISO = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' })
+
+/** วันที่ตามเวลาเครื่อง 'YYYY-MM-DD' — ช่องเวลานัด (AppointmentSlotPicker) กับหน้านัดหมายใช้เวลาเครื่องเหมือนกัน */
+const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false })
+
+/** นัดที่ยังไม่ถึงของสัตว์ตัวนี้ — ใช้ดูว่าวันนัดวัคซีนวันไหนมีนัดในตารางแล้ว */
+interface UpcomingAppt {
+  id: string
+  scheduled_at: string
+  type: string
+}
 
 /** เข็มที่ฉีดวันเดียวกัน — นัดรอบหน้าตั้งทีเดียวได้ทั้งกอง */
 interface DoseGroup {
@@ -49,6 +61,28 @@ export default function VaccineSection({
   // วันนัดที่กรอกไว้ในแถบ "ฉีดพร้อมกัน" ของแต่ละวัน — key = วันที่ฉีด
   const [batch, setBatch] = useState<Record<string, string>>({})
   const [batching, setBatching] = useState<string | null>(null)
+  // วันนัดรอบหน้าในหัวข้อนี้เก็บอยู่ที่ pet_vaccinations เท่านั้น ไม่ขึ้นในหน้านัดหมาย
+  // ต้องกด "ตั้งเป็นนัด" เลือกเวลา ถึงจะได้นัดจริง (ขึ้นปฏิทิน เช็คอินได้ พิมพ์ใบนัดได้ แจ้งเจ้าของทาง Telegram)
+  const [upcoming, setUpcoming] = useState<UpcomingAppt[]>([])
+  const [apptReload, setApptReload] = useState(0)
+  const [scheduling, setScheduling] = useState<string | null>(null) // key = วันที่ฉีดของกองที่เปิดเลือกเวลาอยู่
+  const [apptTime, setApptTime] = useState('')
+  const [makingAppt, setMakingAppt] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    const start = new Date()
+    start.setHours(0, 0, 0, 0)
+    createClient()
+      .from('appointments')
+      .select('id, scheduled_at, type')
+      .eq('pet_id', petId)
+      .eq('status', 'scheduled')
+      .gte('scheduled_at', start.toISOString())
+      .order('scheduled_at')
+      .then(({ data }) => { if (!cancelled) setUpcoming((data ?? []) as UpcomingAppt[]) })
+    return () => { cancelled = true }
+  }, [petId, apptReload])
   const [form, setForm] = useState({
     vaccine_id: '',
     vaccine_name: '',
@@ -121,6 +155,39 @@ export default function VaccineSection({
     router.refresh()
   }
 
+  // สร้างนัดฉีดวัคซีนจากวันนัดรอบหน้าของกองนี้ — นัดเดียวต่อวัน ฉีดพร้อมกันหลายเข็มก็รวมไว้ในหมายเหตุ
+  async function createAppointment(g: DoseGroup, date: string) {
+    if (!apptTime) return
+    setMakingAppt(true)
+    const supabase = createClient()
+    const { data: pet } = await supabase.from('pets').select('customer_id').eq('id', petId).maybeSingle()
+    const names = [...new Set(g.rows.map((r) => r.vaccine_name))].join(', ')
+    const { data: created, error } = await supabase.from('appointments').insert({
+      pet_id: petId,
+      customer_id: pet?.customer_id ?? null,
+      vet_id: userId || null,
+      scheduled_at: new Date(`${date}T${apptTime}`).toISOString(),
+      type: 'vaccine',
+      notes: `ฉีดวัคซีน: ${names}`,
+      visit_id: visitId ?? null,
+      created_by: userId || null,
+    }).select('id').maybeSingle()
+    setMakingAppt(false)
+    if (error || !created) { toast.error('สร้างนัดไม่สำเร็จ'); return }
+
+    // แจ้งเจ้าของทาง Telegram — ล้มเหลวก็ไม่เป็นไร นัดบันทึกไปแล้ว
+    fetch('/api/notify/appointment-created', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appointmentId: created.id }),
+    }).catch(() => {})
+
+    toast.success(`ตั้งนัดฉีดวัคซีน ${fmtDate(date)} ${apptTime} น. แล้ว`)
+    setScheduling(null)
+    setApptTime('')
+    setApptReload((n) => n + 1)
+  }
+
   async function remove(v: PetVaccination) {
     if (!(await confirmDialog({ message: `ลบประวัติวัคซีน "${v.vaccine_name}" (${fmtDate(v.dose_date)})?` })).confirmed) return
     const supabase = createClient()
@@ -142,6 +209,11 @@ export default function VaccineSection({
     batch[g.date] ??
     g.rows.map((r) => r.next_due_date).filter((d): d is string => !!d).sort()[0] ??
     ''
+
+  // วันนัดรอบหน้าของกองที่บันทึกไว้แล้ว (ใกล้สุด) — ยังไม่ถึงวันเท่านั้นถึงตั้งเป็นนัดได้
+  const groupDue = (g: DoseGroup) =>
+    g.rows.map((r) => r.next_due_date).filter((d): d is string => !!d).sort()[0] ?? null
+  const apptOn = (date: string) => upcoming.find((a) => localDate(new Date(a.scheduled_at)) === date)
 
   // เข็มที่ครบกำหนดกระตุ้น (ภายใน 30 วัน หรือเพิ่งเลยกำหนดมาไม่นานเกินค่าที่ตั้งไว้)
   const due = dueVaccinations(
@@ -270,9 +342,110 @@ export default function VaccineSection({
                 </div>
               </div>
             ))}
+            <ScheduleRow
+              due={groupDue(g)}
+              today={todayISO()}
+              appt={(() => { const d = groupDue(g); return d ? apptOn(d) : undefined })()}
+              readOnly={readOnly}
+              open={scheduling === g.date}
+              onOpen={() => { setScheduling(g.date); setApptTime('') }}
+              onClose={() => setScheduling(null)}
+              time={apptTime}
+              onTime={setApptTime}
+              reloadKey={apptReload}
+              busy={makingAppt}
+              onCreate={(date) => createAppointment(g, date)}
+            />
           </Fragment>
         ))}
         {vaccinations.length === 0 && <p className="px-4 py-6 text-center text-sm text-gray-400">ยังไม่มีประวัติวัคซีน</p>}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * แถบใต้กองเข็ม: วันนัดรอบหน้ามีในตารางนัดหรือยัง
+ * - มีแล้ว → โชว์เวลา + ปุ่มพิมพ์ใบนัด
+ * - ยังไม่มี → ปุ่ม "ตั้งเป็นนัด" เปิดช่องเลือกเวลาของวันนั้น
+ */
+function ScheduleRow({
+  due, today, appt, readOnly, open, onOpen, onClose, time, onTime, reloadKey, busy, onCreate,
+}: {
+  due: string | null
+  today: string
+  appt: UpcomingAppt | undefined
+  readOnly: boolean
+  open: boolean
+  onOpen: () => void
+  onClose: () => void
+  time: string
+  onTime: (t: string) => void
+  reloadKey: number
+  busy: boolean
+  onCreate: (date: string) => void
+}) {
+  if (!due || due < today) return null
+
+  if (appt) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-green-50/70 text-xs text-green-800">
+        <CalendarCheck size={13} className="text-green-600" />
+        มีในตารางนัดแล้ว — {fmtDate(due)} {fmtTime(appt.scheduled_at)} น.
+        <a
+          href={`/print/appointment/${appt.id}`}
+          target="_blank"
+          className="ml-auto inline-flex items-center gap-1 border border-green-200 bg-white text-green-800 px-2 py-1 rounded hover:bg-green-50"
+        >
+          <Printer size={12} /> ใบนัด
+        </a>
+      </div>
+    )
+  }
+
+  if (readOnly) {
+    return (
+      <div className="px-4 py-2 bg-amber-50/70 text-xs text-amber-800">
+        นัดรอบหน้า {fmtDate(due)} — ยังไม่ได้ตั้งเป็นนัดในตารางนัดหมาย
+      </div>
+    )
+  }
+
+  if (!open) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-amber-50/70 text-xs text-amber-800">
+        นัดรอบหน้า {fmtDate(due)} — ยังไม่อยู่ในตารางนัดหมาย
+        <button
+          onClick={onOpen}
+          className="ml-auto inline-flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white font-medium px-2.5 py-1 rounded"
+        >
+          <CalendarPlus size={12} /> ตั้งเป็นนัด
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="px-4 py-3 bg-blue-50/50 space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs font-medium text-gray-600">
+          เวลานัดฉีดวัคซีน {new Date(`${due}T00:00`).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' })}
+        </span>
+        <span className="text-[11px] text-gray-400">ตัวเลข = นัดไว้แล้วกี่ตัว (นัดซ้ำได้)</span>
+      </div>
+      <AppointmentSlotPicker date={due} value={time} onChange={onTime} reloadKey={reloadKey} />
+      <div className="flex gap-2">
+        <button
+          onClick={() => onCreate(due)}
+          disabled={busy || !time}
+          className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg"
+        >
+          <CalendarPlus size={15} />
+          {busy ? 'กำลังตั้งนัด...' : time ? `ตั้งนัด ${time} น.` : 'ตั้งนัด — เลือกเวลาก่อน'}
+        </button>
+        <button onClick={onClose} className="border border-gray-300 text-gray-600 text-sm px-4 py-2 rounded-lg">
+          ยกเลิก
+        </button>
       </div>
     </div>
   )

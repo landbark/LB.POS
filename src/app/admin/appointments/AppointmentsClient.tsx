@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/client'
 import { ChevronLeft, ChevronRight, Plus, X, Phone, RotateCcw, Printer } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
+import { shiftMonthKey } from '@/lib/appointmentMonth'
 import AppointmentSlotPicker from '@/components/AppointmentSlotPicker'
 import PetAlert, { PetAlertChip } from '@/components/PetAlert'
 import {
@@ -71,10 +72,13 @@ const emptyForm = {
 }
 
 export default function AppointmentsClient({
+  monthKey,
   appointments,
   recentPets,
   userId,
 }: {
+  /** 'YYYY-MM' เดือนที่ปฏิทินกำลังโชว์ — มาจาก ?m= และ appointments มีแค่ของช่วงเดือนนี้ */
+  monthKey: string
   appointments: Appointment[]
   /** รายชื่อตั้งต้นตอนยังไม่พิมพ์ค้นหา — ที่เหลือค้นจาก server */
   recentPets: Pet[]
@@ -82,8 +86,19 @@ export default function AppointmentsClient({
 }) {
   const router = useRouter()
   const today = new Date()
-  const [month, setMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1))
-  const [selectedDate, setSelectedDate] = useState(localDate(today))
+  const [my, mm] = monthKey.split('-').map(Number)
+  const month = new Date(my, mm - 1, 1)
+  const [selectedDate, setSelectedDate] = useState(() =>
+    monthKey === localDate(today).slice(0, 7) ? localDate(today) : `${monthKey}-01`,
+  )
+
+  // เลื่อนเดือน = เปลี่ยน URL ให้ server ดึงนัดของเดือนนั้นมาใหม่ (router.refresh หลังแก้นัดก็ได้เดือนเดิม)
+  // ย้ายวันที่เลือกไปอยู่ในเดือนใหม่ด้วย ไม่งั้นรายการด้านขวาจะโชว์ "ไม่มีนัด" ของวันที่ไม่ได้ดึงมา
+  function goMonth(delta: number) {
+    const key = shiftMonthKey(monthKey, delta)
+    setSelectedDate(key === localDate(today).slice(0, 7) ? localDate(today) : `${key}-01`)
+    router.push(`/admin/appointments?m=${key}`, { scroll: false })
+  }
 
   const [modal, setModal] = useState(false)
   const [editing, setEditing] = useState<Appointment | null>(null)
@@ -156,7 +171,10 @@ export default function AppointmentsClient({
     if (!editing && created) notifyAppointment(created.id)
     setModal(false)
     setSelectedDate(form.date)
-    router.refresh()
+    // นัดไปตกเดือนอื่น (เช่นนัดวัคซีนปีหน้า) → พาปฏิทินไปเดือนนั้น ไม่งั้นนัดที่เพิ่งสร้างจะไม่อยู่ในข้อมูลที่ดึงมา
+    const savedMonth = form.date.slice(0, 7)
+    if (savedMonth !== monthKey) router.push(`/admin/appointments?m=${savedMonth}`, { scroll: false })
+    else router.refresh()
   }
 
   function notifyAppointment(appointmentId: string) {
@@ -290,13 +308,13 @@ export default function AppointmentsClient({
         {/* ปฏิทิน */}
         <div className="lg:col-span-2 bg-white rounded-xl border border-gray-100 p-4">
           <div className="flex items-center justify-between mb-3">
-            <button onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))} className="p-1.5 text-gray-400 hover:text-gray-700 rounded">
+            <button onClick={() => goMonth(-1)} className="p-1.5 text-gray-400 hover:text-gray-700 rounded">
               <ChevronLeft size={18} />
             </button>
             <h2 className="text-sm font-semibold text-gray-900">
               {month.toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })}
             </h2>
-            <button onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))} className="p-1.5 text-gray-400 hover:text-gray-700 rounded">
+            <button onClick={() => goMonth(1)} className="p-1.5 text-gray-400 hover:text-gray-700 rounded">
               <ChevronRight size={18} />
             </button>
           </div>
