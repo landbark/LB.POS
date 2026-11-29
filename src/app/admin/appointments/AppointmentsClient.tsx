@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight, Plus, X, Phone, RotateCcw, Printer } from 'l
 import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
 import { shiftMonthKey } from '@/lib/appointmentMonth'
+import { syncVaccineDueDates } from '@/lib/vaccineAppointments'
 import AppointmentSlotPicker from '@/components/AppointmentSlotPicker'
 import PetAlert, { PetAlertChip } from '@/components/PetAlert'
 import {
@@ -162,10 +163,16 @@ export default function AppointmentsClient({
     const { data: created, error } = editing
       ? await supabase.from('appointments').update(payload).eq('id', editing.id).select('id').maybeSingle()
       : await supabase.from('appointments').insert({ ...payload, created_by: userId }).select('id').maybeSingle()
+    if (error) { setSaving(false); toast.error('บันทึกนัดไม่สำเร็จ'); return }
+
+    // เลื่อนวันนัดวัคซีน → วันครบกำหนดในประวัติวัคซีนต้องขยับตาม ไม่งั้นระบบเตือนนับจากวันเก่า
+    const oldDate = editing ? localDate(new Date(editing.scheduled_at)) : ''
+    const synced = Boolean(editing && editing.type === 'vaccine' && form.type === 'vaccine'
+      && editing.pet_id === form.pet_id && oldDate !== form.date)
+    if (synced && editing) await syncVaccineDueDates(supabase, editing.pet_id, oldDate, form.date)
     setSaving(false)
 
-    if (error) { toast.error('บันทึกนัดไม่สำเร็จ'); return }
-    toast.success(editing ? 'แก้ไขนัดแล้ว' : 'สร้างนัดแล้ว')
+    toast.success(editing ? (synced ? 'แก้ไขนัดแล้ว — เลื่อนวันครบกำหนดวัคซีนให้ด้วย' : 'แก้ไขนัดแล้ว') : 'สร้างนัดแล้ว')
 
     // แจ้งเจ้าของทาง Telegram เฉพาะนัดที่สร้างใหม่ — ล้มเหลวก็ไม่เป็นไร นัดบันทึกไปแล้ว
     if (!editing && created) notifyAppointment(created.id)

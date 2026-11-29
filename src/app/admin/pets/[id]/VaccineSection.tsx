@@ -10,6 +10,7 @@ import { addDaysISO, dueVaccinations, OVERDUE_GRACE_DAYS } from '@/lib/vaccines'
 import VaccineSelect from '@/components/VaccineSelect'
 import { confirmDialog } from '@/lib/confirm'
 import AppointmentSlotPicker from '@/components/AppointmentSlotPicker'
+import { ensureVaccineAppointment, moveVaccineAppointment, notifyAppointmentCreated } from '@/lib/vaccineAppointments'
 
 const inputClass = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 const labelClass = 'block text-xs font-medium text-gray-600 mb-1'
@@ -65,8 +66,12 @@ export default function VaccineSection({
   // ต้องกด "ตั้งเป็นนัด" เลือกเวลา ถึงจะได้นัดจริง (ขึ้นปฏิทิน เช็คอินได้ พิมพ์ใบนัดได้ แจ้งเจ้าของทาง Telegram)
   const [upcoming, setUpcoming] = useState<UpcomingAppt[]>([])
   const [apptReload, setApptReload] = useState(0)
-  const [scheduling, setScheduling] = useState<string | null>(null) // key = วันที่ฉีดของกองที่เปิดเลือกเวลาอยู่
+  // key = วันที่ฉีดของกองที่เปิดช่องเลือกเวลาอยู่ · หน้าตรวจรักษาเปิดของวันนี้ไว้ให้เลย
+  // (วัคซีนลงประวัติเองตอนเลือกสินค้า เหลือแค่จิ้มเวลาแล้วกดตั้งนัด)
+  const [scheduling, setScheduling] = useState<string | null>(() => (visitId ? todayISO() : null))
   const [apptTime, setApptTime] = useState('')
+  // เวลานัดในฟอร์มบันทึกวัคซีน — เลือกไว้แล้วกดบันทึกทีเดียวได้ทั้งประวัติวัคซีนและนัด
+  const [formTime, setFormTime] = useState('')
   const [makingAppt, setMakingAppt] = useState(false)
 
   useEffect(() => {
@@ -120,11 +125,31 @@ export default function VaccineSection({
       visit_id: visitId ?? null,
       created_by: userId,
     })
+    if (error) { setSaving(false); toast.error('บันทึกวัคซีนไม่สำเร็จ'); return }
+
+    const wantAppt = Boolean(formTime && form.next_due_date && form.next_due_date >= todayISO())
+    if (wantAppt) {
+      const r = await ensureVaccineAppointment(supabase, {
+        petId, date: form.next_due_date, time: formTime, names: [form.vaccine_name],
+        vetId: userId || null, visitId: visitId ?? null, userId: userId || null,
+      })
+      if ('error' in r) toast.error('บันทึกวัคซีนแล้ว แต่ตั้งนัดไม่สำเร็จ — กด "ตั้งเป็นนัด" อีกครั้ง')
+      else {
+        if (r.created) notifyAppointmentCreated(r.id)
+        toast.success(
+          r.created
+            ? `บันทึกวัคซีน + ตั้งนัด ${fmtDate(form.next_due_date)} ${r.time} น. แล้ว`
+            : `บันทึกวัคซีนแล้ว — เพิ่มเข้านัดเดิม ${fmtDate(form.next_due_date)} ${r.time} น.`,
+        )
+      }
+    } else {
+      toast.success('บันทึกวัคซีนแล้ว')
+    }
     setSaving(false)
-    if (error) { toast.error('บันทึกวัคซีนไม่สำเร็จ'); return }
-    toast.success('บันทึกวัคซีนแล้ว')
     setForm({ vaccine_id: '', vaccine_name: '', dose_date: todayISO(), dose_label: '', next_due_date: '', lot_number: '' })
+    setFormTime('')
     setAdding(false)
+    setApptReload((n) => n + 1)
     router.refresh()
   }
 
@@ -133,7 +158,10 @@ export default function VaccineSection({
     const supabase = createClient()
     const { error } = await supabase.from('pet_vaccinations').update({ next_due_date: date || null }).eq('id', v.id)
     if (error) { toast.error('เลื่อนวันนัดไม่สำเร็จ'); return }
-    toast.success('เลื่อนวันนัดแล้ว')
+    // มีนัดในตารางของวันเดิม → ย้ายตาม (เวลาเดิม)
+    const moved = v.next_due_date ? await moveVaccineAppointment(supabase, petId, v.next_due_date, date) : false
+    toast.success(moved ? 'เลื่อนวันนัดแล้ว — ย้ายนัดในตารางนัดหมายให้ด้วย' : 'เลื่อนวันนัดแล้ว')
+    setApptReload((n) => n + 1)
     router.refresh()
   }
 
@@ -148,9 +176,14 @@ export default function VaccineSection({
       .from('pet_vaccinations')
       .update({ next_due_date: date })
       .in('id', g.rows.map((r) => r.id))
+    if (error) { setBatching(null); toast.error('ตั้งวันนัดไม่สำเร็จ'); return }
+    let moved = false
+    for (const old of new Set(g.rows.map((r) => r.next_due_date).filter((d): d is string => !!d && d !== date))) {
+      moved = (await moveVaccineAppointment(supabase, petId, old, date)) || moved
+    }
     setBatching(null)
-    if (error) { toast.error('ตั้งวันนัดไม่สำเร็จ'); return }
-    toast.success(`นัดรอบหน้า ${fmtDate(date)} ให้ทั้ง ${g.rows.length} เข็มแล้ว`)
+    toast.success(`นัดรอบหน้า ${fmtDate(date)} ให้ทั้ง ${g.rows.length} เข็มแล้ว${moved ? ' — ย้ายนัดในตารางให้ด้วย' : ''}`)
+    setApptReload((n) => n + 1)
     setBatch((b) => { const next = { ...b }; delete next[g.date]; return next })
     router.refresh()
   }
@@ -159,30 +192,14 @@ export default function VaccineSection({
   async function createAppointment(g: DoseGroup, date: string) {
     if (!apptTime) return
     setMakingAppt(true)
-    const supabase = createClient()
-    const { data: pet } = await supabase.from('pets').select('customer_id').eq('id', petId).maybeSingle()
-    const names = [...new Set(g.rows.map((r) => r.vaccine_name))].join(', ')
-    const { data: created, error } = await supabase.from('appointments').insert({
-      pet_id: petId,
-      customer_id: pet?.customer_id ?? null,
-      vet_id: userId || null,
-      scheduled_at: new Date(`${date}T${apptTime}`).toISOString(),
-      type: 'vaccine',
-      notes: `ฉีดวัคซีน: ${names}`,
-      visit_id: visitId ?? null,
-      created_by: userId || null,
-    }).select('id').maybeSingle()
+    const r = await ensureVaccineAppointment(createClient(), {
+      petId, date, time: apptTime, names: [...new Set(g.rows.map((x) => x.vaccine_name))],
+      vetId: userId || null, visitId: visitId ?? null, userId: userId || null,
+    })
     setMakingAppt(false)
-    if (error || !created) { toast.error('สร้างนัดไม่สำเร็จ'); return }
-
-    // แจ้งเจ้าของทาง Telegram — ล้มเหลวก็ไม่เป็นไร นัดบันทึกไปแล้ว
-    fetch('/api/notify/appointment-created', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ appointmentId: created.id }),
-    }).catch(() => {})
-
-    toast.success(`ตั้งนัดฉีดวัคซีน ${fmtDate(date)} ${apptTime} น. แล้ว`)
+    if ('error' in r) { toast.error('สร้างนัดไม่สำเร็จ'); return }
+    if (r.created) notifyAppointmentCreated(r.id)
+    toast.success(`ตั้งนัดฉีดวัคซีน ${fmtDate(date)} ${r.time} น. แล้ว`)
     setScheduling(null)
     setApptTime('')
     setApptReload((n) => n + 1)
@@ -270,9 +287,23 @@ export default function VaccineSection({
               <input type="text" value={form.lot_number} onChange={(e) => setForm({ ...form, lot_number: e.target.value })} className={inputClass} />
             </div>
           </div>
+          {form.next_due_date && form.next_due_date >= todayISO() && (
+            <div className="border border-gray-200 bg-white rounded-lg p-3">
+              <div className="flex items-center justify-between gap-3 mb-2">
+                <span className="text-xs font-medium text-gray-600">
+                  เวลานัด {new Date(`${form.next_due_date}T00:00`).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' })} — เลือกแล้วบันทึกทีเดียวได้นัดในตารางด้วย
+                </span>
+                {formTime && (
+                  <button onClick={() => setFormTime('')} className="text-[11px] text-gray-400 hover:text-gray-600">ไม่ตั้งนัด</button>
+                )}
+              </div>
+              <AppointmentSlotPicker date={form.next_due_date} value={formTime} onChange={setFormTime} reloadKey={apptReload} />
+              <p className="text-[11px] text-gray-400 mt-2">ไม่เลือกเวลา = เก็บแค่วันครบกำหนด (ระบบยังเตือนตามปกติ) ตั้งเป็นนัดทีหลังได้</p>
+            </div>
+          )}
           <div className="flex gap-2">
             <button onClick={save} disabled={saving} className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg">
-              <Check size={14} /> {saving ? 'บันทึก...' : 'บันทึก'}
+              <Check size={14} /> {saving ? 'บันทึก...' : formTime && form.next_due_date >= todayISO() ? `บันทึก + ตั้งนัด ${formTime} น.` : 'บันทึก'}
             </button>
             <button onClick={() => setAdding(false)} className="flex items-center gap-1.5 border border-gray-300 text-gray-600 text-sm px-4 py-2 rounded-lg">
               <X size={14} /> ยกเลิก
