@@ -7,7 +7,7 @@ import { ArrowLeft, ListPlus, Printer, Store, Tag, Trash2, Lock } from 'lucide-r
 import toast from 'react-hot-toast'
 import { createClient } from '@/lib/supabase/client'
 import { confirmDialog } from '@/lib/confirm'
-import { closeBoothTrip } from '@/lib/closeBoothTrip'
+import { closeBoothTrip, unbilledSoldAt, unbilledValue } from '@/lib/closeBoothTrip'
 import { boothPrice } from '@/lib/booth'
 import { MultiPicker, type ProductOption } from '@/app/admin/receiving/pickers'
 import type { BoothTrip, BoothTripItem } from '@/lib/types'
@@ -98,6 +98,11 @@ export default function BoothTripClient({
   const [otherCost, setOtherCost] = useState(trip.other_cost.toString())
   const [otherNote, setOtherNote] = useState(trip.other_cost_note ?? '')
   const [notes, setNotes] = useState(trip.notes ?? '')
+  // ปิดรอบ: ของที่ไม่กลับมา = หายจริง หรือ ขายไปแต่ไม่ได้คีย์บิล
+  const [closeMode, setCloseMode] = useState<'lost' | 'unbilled'>('lost')
+  // เงินที่ได้ "ทั้งรอบ" รวมบิลที่คีย์ไปแล้ว — คนนับเงินคิดเป็นยอดรวม ระบบหักบิลที่มีให้เอง
+  const [cashTotal, setCashTotal] = useState('')
+  const [transferTotal, setTransferTotal] = useState('')
 
   const lines: Line[] = useMemo(() => {
     const rows: Line[] = items.map((it) => {
@@ -153,6 +158,31 @@ export default function BoothTripClient({
   const expectedCash = trip.float_cash + cashSales
   const countedNum = cashCounted.trim() ? parseFloat(cashCounted) : null
   const notReturnedYet = lines.filter((l) => l.id && l.returned == null).length
+
+  const missingLines = useMemo(() => lines
+    .filter((l) => l.id && l.returned != null)
+    .map((l) => ({ product_id: l.productId, quantity: Math.max(0, l.taken - l.sold - l.returned!), price: l.price }))
+    .filter((m) => m.quantity > 0), [lines])
+
+  /** ขายไม่ได้คีย์บิล: ยอดที่ต้องออกบิล = เงินทั้งรอบ − บิลที่มีอยู่ แยกเงินสด/โอน */
+  const unbilled = useMemo(() => {
+    const value = unbilledValue(missingLines)
+    const billedCash = byMethod.cash ?? 0
+    const billedOther = Math.round((salesTotal - billedCash) * 100) / 100
+    const cash = Math.round((Number(cashTotal || 0) - billedCash) * 100) / 100
+    const transfer = Math.round((Number(transferTotal || 0) - billedOther) * 100) / 100
+    const amount = Math.round((cash + transfer) * 100) / 100
+    const discount = Math.round((value - amount) * 100) / 100
+    const filled = cashTotal.trim() !== '' || transferTotal.trim() !== ''
+    let error: string | null = null
+    if (!filled) error = 'ใส่ยอดเงินที่ได้ทั้งรอบก่อน'
+    else if (cash < 0) error = `เงินสดน้อยกว่าบิลเงินสดที่คีย์ไปแล้ว (฿${money(billedCash)})`
+    else if (transfer < 0) error = `เงินโอนน้อยกว่าบิลโอนที่คีย์ไปแล้ว (฿${money(billedOther)})`
+    else if (amount <= 0) error = 'ยอดเงินเท่ากับบิลที่คีย์ไปแล้ว — ไม่มีอะไรต้องออกบิลเพิ่ม ถ้าของไม่กลับมาจริงให้เลือก "ของหายจริง"'
+    else if (discount < 0) error = `เงินที่ได้เกินมูลค่าของตามราคาบูธ ฿${money(-discount)} — เช็คช่อง "คืน" หรือยอดเงินอีกที`
+    return { value, billedCash, billedOther, cash, transfer, amount, discount, error }
+  }, [missingLines, byMethod, salesTotal, cashTotal, transferTotal])
+  const soldAtCheck = unbilledSoldAt(trip.trip_date)
 
   /** แก้จำนวนในใบเบิก/ใบคืน — บันทึกตอนออกจากช่อง ไม่ยิงทุกตัวอักษร */
   async function saveQty(line: Line, field: 'taken_quantity' | 'returned_quantity', raw: string) {
@@ -274,15 +304,21 @@ export default function BoothTripClient({
   }
 
   async function close() {
-    const missingLines = lines
-      .filter((l) => l.returned != null)
-      .map((l) => ({ product_id: l.productId, quantity: Math.max(0, l.taken - l.sold - l.returned!) }))
-      .filter((m) => m.quantity > 0)
+    const selling = closeMode === 'unbilled' && missingLines.length > 0
+    if (selling) {
+      if (unbilled.error) { toast.error(unbilled.error); return }
+      if ('error' in soldAtCheck) { toast.error(soldAtCheck.error); return }
+    }
 
     const warn = notReturnedYet > 0
       ? `\n\nยังไม่ได้กรอกใบคืนอีก ${notReturnedYet} รายการ — ของพวกนี้จะไม่ถูกตัดเป็นของหาย`
       : ''
-    const lost = missingLines.length > 0
+    const lost = selling
+      ? `ออกบิลบูธ 1 ใบ: ของ ${totals.missing} ชิ้น ราคาบูธ ฿${money(unbilled.value)}`
+        + (unbilled.discount > 0 ? ` ลด ฿${money(unbilled.discount)}` : '')
+        + ` = ฿${money(unbilled.amount)} (เงินสด ฿${money(unbilled.cash)} · โอน ฿${money(unbilled.transfer)})`
+        + ('soldAt' in soldAtCheck && soldAtCheck.soldAt ? `\nลงวันที่ขายเป็นวันงาน ${new Date(trip.trip_date).toLocaleDateString('th-TH', { dateStyle: 'medium' })}` : '')
+      : missingLines.length > 0
       ? `ของหาย ${totals.missing} ชิ้น จาก ${missingLines.length} รายการ จะถูกตัดออกจากสต็อก`
       : 'ของกลับครบ ไม่มีอะไรต้องตัดออกจากสต็อก'
 
@@ -303,20 +339,23 @@ export default function BoothTripClient({
       toast.error('บันทึกค่าใช้จ่ายไม่สำเร็จ ยังไม่ปิดรอบ: ' + saveError)
       return
     }
-    const { error } = await closeBoothTrip(supabase, {
+    const { error, transactionNumber } = await closeBoothTrip(supabase, {
       tripId: trip.id,
       tripNumber: trip.trip_number,
       missing: missingLines,
       cashCounted: countedNum,
       closedBy: userId || null,
+      unbilled: selling && 'soldAt' in soldAtCheck
+        ? { cash: unbilled.cash, transfer: unbilled.transfer, soldAt: soldAtCheck.soldAt }
+        : null,
     })
     setBusy(false)
     if (error) {
-      toast.error(error)
+      toast.error(error, { duration: 8000 })
       router.refresh()
       return
     }
-    toast.success('ปิดรอบแล้ว')
+    toast.success(transactionNumber ? `ปิดรอบแล้ว · ออกบิล ${transactionNumber}` : 'ปิดรอบแล้ว')
     router.refresh()
   }
 
@@ -683,9 +722,71 @@ export default function BoothTripClient({
         <div className="mt-6 rounded-xl border border-gray-200 bg-white p-5">
           <h2 className="font-semibold text-gray-900">ปิดรอบ</h2>
           <p className="mt-1 text-sm text-gray-500">
-            กรอกใบคืนให้ครบก่อน — ส่วนที่หาย ({totals.missing} ชิ้น) จะถูกตัดออกจากสต็อกเป็น
-            &quot;ของหายจากงานออกบูธ&quot; แล้วรอบนี้จะแก้ไม่ได้อีก
+            กรอกใบคืนให้ครบก่อน — ของที่ไม่กลับมา ({totals.missing} ชิ้น) จะถูกตัดออกจากสต็อก
+            แล้วรอบนี้จะแก้ไม่ได้อีก
           </p>
+          {missingLines.length > 0 && (
+            <div className="mt-4 space-y-2">
+              <p className="text-sm font-medium text-gray-700">ของที่ไม่กลับมา {totals.missing} ชิ้น คือ</p>
+              <label className="flex items-start gap-2 text-sm text-gray-700">
+                <input type="radio" name="closeMode" className="mt-0.5" checked={closeMode === 'lost'} onChange={() => setCloseMode('lost')} />
+                <span>
+                  <span className="font-medium">ของหายจริง</span>
+                  <span className="block text-xs text-gray-500">ตัดออกเป็น &quot;ของหายจากงานออกบูธ&quot; ไม่มียอดขาย</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-sm text-gray-700">
+                <input type="radio" name="closeMode" className="mt-0.5" checked={closeMode === 'unbilled'} onChange={() => setCloseMode('unbilled')} />
+                <span>
+                  <span className="font-medium">ขายไปแล้ว แต่ไม่ได้คีย์บิล</span>
+                  <span className="block text-xs text-gray-500">ระบบออกบิลบูธให้ 1 ใบตามของที่ไม่กลับมา ยอดตรงกับเงินที่ได้จริง</span>
+                </span>
+              </label>
+
+              {closeMode === 'unbilled' && (
+                <div className="ml-6 mt-2 rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm">
+                  <p className="mb-3 text-xs text-gray-600">
+                    ใส่เงินที่ได้ <span className="font-semibold">ทั้งรอบ</span> (รวมบิลที่คีย์ไปแล้ว) — ไม่ต้องรวมเงินทอนที่เตรียมไป
+                    และไม่รวมเงินที่ลูกค้าโอนเกินที่ต้องคืน
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-gray-600 mb-1">เงินสดทั้งรอบ</label>
+                      <input type="number" min="0" step="0.01" value={cashTotal} onChange={(e) => setCashTotal(e.target.value)} className={inputClass} placeholder="0" />
+                      <span className="block mt-1 text-xs text-gray-400">คีย์บิลไปแล้ว ฿{money(unbilled.billedCash)}</span>
+                    </div>
+                    <div>
+                      <label className="block text-gray-600 mb-1">เงินโอนทั้งรอบ</label>
+                      <input type="number" min="0" step="0.01" value={transferTotal} onChange={(e) => setTransferTotal(e.target.value)} className={inputClass} placeholder="0" />
+                      <span className="block mt-1 text-xs text-gray-400">คีย์บิลไปแล้ว ฿{money(unbilled.billedOther)}</span>
+                    </div>
+                  </div>
+                  <div className="mt-4 space-y-1">
+                    <div className="flex justify-between text-gray-600">
+                      <span>ของที่ไม่กลับมา ตามราคาบูธ</span><span>฿{money(unbilled.value)}</span>
+                    </div>
+                    {!unbilled.error && (
+                      <>
+                        <div className="flex justify-between text-gray-600">
+                          <span>ส่วนลดท้ายบิล</span><span>฿{money(unbilled.discount)}</span>
+                        </div>
+                        <div className="flex justify-between font-semibold text-gray-900">
+                          <span>บิลที่จะออก</span><span>฿{money(unbilled.amount)}</span>
+                        </div>
+                        {unbilled.value > 0 && unbilled.discount / unbilled.value > 0.15 && (
+                          <p className="text-xs font-medium text-amber-700">
+                            ส่วนลดเกิน 15% — อาจนับของคืนขาดหรือเงินไม่ครบ เช็คอีกทีก่อนปิด
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {unbilled.error && <p className="text-xs font-medium text-amber-700">{unbilled.error}</p>}
+                    {'error' in soldAtCheck && <p className="text-xs font-medium text-red-600">{soldAtCheck.error}</p>}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {notReturnedYet > 0 && (
             <p className="mt-2 text-sm font-medium text-amber-700">
               ยังไม่ได้กรอกช่อง &quot;คืน&quot; อีก {notReturnedYet} รายการ
@@ -696,7 +797,7 @@ export default function BoothTripClient({
             disabled={busy}
             className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#7A4E2D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#633d22] disabled:opacity-50"
           >
-            <Lock size={15} /> ปิดรอบและตัดของหาย
+            <Lock size={15} /> {closeMode === 'unbilled' && missingLines.length > 0 ? 'ปิดรอบและออกบิล' : 'ปิดรอบและตัดของหาย'}
           </button>
         </div>
       ) : (
