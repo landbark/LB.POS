@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useRouter } from 'next/navigation'
 import { Store as StoreIcon, Link2, CheckCircle2 } from 'lucide-react'
@@ -192,6 +192,27 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
   const [buffer, setBuffer] = useState(String(channel.stock_buffer))
   const [minStock, setMinStock] = useState(String(channel.min_stock_to_list))
   const [busy, setBusy] = useState<'save' | 'import' | 'sync' | null>(null)
+  const [startedAt, setStartedAt] = useState<number | null>(null)
+  const [elapsed, setElapsed] = useState(0)
+
+  // ดึงรายการ/ซิงค์ใช้เวลาเป็นสิบวินาที เพราะต้องเว้นจังหวะไม่ให้ Lazada ตีกลับว่าเรียกถี่เกิน
+  // ปุ่มที่ค้างเฉย ๆ ดูเหมือนแฮงค์ จนคนกดรีเฟรชทิ้งกลางคัน — เลยต้องเดินเลขให้เห็นว่ายังทำอยู่
+  useEffect(() => {
+    if (startedAt === null) return
+    const timer = setInterval(() => setElapsed(Math.round((Date.now() - startedAt) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [startedAt])
+
+  function startLongJob(job: 'import' | 'sync') {
+    setBusy(job)
+    setElapsed(0)
+    setStartedAt(Date.now())
+  }
+
+  function endLongJob() {
+    setBusy(null)
+    setStartedAt(null)
+  }
 
   const dirty =
     buffer !== String(channel.stock_buffer) || minStock !== String(channel.min_stock_to_list)
@@ -215,10 +236,10 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
   }
 
   async function importListings() {
-    setBusy('import')
+    startLongJob('import')
     const res = await fetch('/api/admin/marketplace/import', { method: 'POST' })
     const data = await res.json()
-    setBusy(null)
+    endLongJob()
     if (!res.ok) return toast.error('ดึงรายการไม่สำเร็จ: ' + (data.error ?? ''))
     toast.success(
       `จับคู่ได้ ${data.synced} รายการจาก ${data.listings} ประกาศ` +
@@ -229,7 +250,7 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
   }
 
   async function syncNow() {
-    setBusy('sync')
+    startLongJob('sync')
     const res = await fetch('/api/marketplace/sync-stock', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -237,7 +258,7 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
       body: JSON.stringify({ all: true }),
     })
     const data = await res.json()
-    setBusy(null)
+    endLongJob()
     if (!res.ok) return toast.error('ซิงค์ไม่สำเร็จ: ' + (data.error ?? ''))
     if (data.skipped) return toast(data.skipped)
     // ดัน 0 ไม่ได้แปลว่าพัง — แปลว่า Lazada ตรงกับ POS อยู่แล้ว ต้องบอกให้ชัดไม่งั้นเข้าใจผิด
@@ -292,15 +313,20 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
           onClick={importListings} disabled={busy !== null}
           className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg"
         >
-          {busy === 'import' ? 'กำลังดึง...' : 'ดึงรายการสินค้าจาก ' + channel.platform}
+          {busy === 'import' ? `กำลังดึง... ${elapsed} วิ` : 'ดึงรายการสินค้าจาก ' + channel.platform}
         </button>
         <button
           onClick={syncNow} disabled={busy !== null || !channel.linked_products}
           className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg"
         >
-          {busy === 'sync' ? 'กำลังซิงค์...' : 'ซิงค์สต็อกเดี๋ยวนี้'}
+          {busy === 'sync' ? `กำลังซิงค์... ${elapsed} วิ` : 'ซิงค์สต็อกเดี๋ยวนี้'}
         </button>
       </div>
+      {(busy === 'sync' || busy === 'import') && (
+        <p className="text-xs text-amber-700 mt-2">
+          ส่งทีละชุดเพื่อไม่ให้ Lazada ตีกลับ ปกติใช้เวลาไม่เกินครึ่งนาที — อย่าเพิ่งปิดหรือรีเฟรชหน้านี้
+        </p>
+      )}
     </div>
   )
 }
