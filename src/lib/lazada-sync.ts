@@ -7,6 +7,7 @@ import {
   type LazadaCreds,
   type StockUpdate,
 } from '@/lib/lazada'
+import { publishableStock, DEFAULT_STOCK_RULE } from '@/lib/stock-publish'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ซิงค์สต็อกขึ้น Lazada
@@ -52,8 +53,8 @@ async function loadChannel(): Promise<LazadaChannel> {
   return {
     ...data,
     // คอลัมน์สองตัวนี้มาจาก migration ใหม่ — เผื่อยังไม่ได้รัน ใช้ค่าเดียวกับ DEFAULT
-    stock_buffer: data.stock_buffer ?? 2,
-    min_stock_to_list: data.min_stock_to_list ?? 5,
+    stock_buffer: data.stock_buffer ?? DEFAULT_STOCK_RULE.stock_buffer,
+    min_stock_to_list: data.min_stock_to_list ?? DEFAULT_STOCK_RULE.min_stock_to_list,
   } as LazadaChannel
 }
 
@@ -167,20 +168,6 @@ interface SyncResult {
 }
 
 /**
- * คิดจำนวนที่ควรโชว์บน Lazada จากสต็อคจริง
- * ล็อตที่หมดอายุแล้วไม่นับ — หน้าร้านมีคนหยิบดูวันหมดอายุก่อนส่ง แต่ออเดอร์ออนไลน์ไม่มี
- */
-function publishable(lots: { quantity: number | null; expiry_date: string | null }[], ch: LazadaChannel) {
-  const today = new Date().toISOString().slice(0, 10)
-  const onHand = lots.reduce(
-    (sum, l) => (l.expiry_date && l.expiry_date < today ? sum : sum + (l.quantity ?? 0)),
-    0
-  )
-  if (onHand < ch.min_stock_to_list) return 0
-  return Math.max(0, onHand - ch.stock_buffer)
-}
-
-/**
  * ดันสต็อกขึ้น Lazada
  * @param productIds ระบุเพื่อดันแค่สินค้าที่เพิ่งขาย (เรียกหลังปิดบิล) — ไม่ระบุ = ทั้งร้าน
  */
@@ -222,7 +209,7 @@ export async function syncLazadaStock(productIds?: string[]): Promise<SyncResult
     result.checked++
 
     // สินค้าที่ปิดขายใน POS = เอาลงจาก Lazada ด้วย (ดัน 0 ไม่ได้ปิดประกาศ — เปิดใหม่ได้ทันที)
-    const qty = product.active ? publishable(product.product_lots ?? [], ch) : 0
+    const qty = product.active ? publishableStock(product.product_lots, ch) : 0
 
     if (link.last_synced_stock === qty) {
       result.unchanged++

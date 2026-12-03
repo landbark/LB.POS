@@ -69,10 +69,19 @@ export async function PATCH(request: NextRequest) {
   }
 
   const admin = createAdminClient()
-  const { error: saveError } = await admin
+  const { data: existing } = await admin
     .from('marketplace_channels')
-    .update({ stock_buffer: buffer, min_stock_to_list: minStock, updated_at: new Date().toISOString() })
+    .select('id')
     .eq('platform', platform)
+    .maybeSingle()
+
+  const values = { stock_buffer: buffer, min_stock_to_list: minStock, updated_at: new Date().toISOString() }
+
+  // Shopee ยังไม่ได้ต่อ API จึงยังไม่มีแถวของตัวเอง — แต่ตั้งกฎกันชนไว้ล่วงหน้าได้
+  // (ไฟล์ Mass Update ใช้กฎนี้) จึงสร้างแถวเปล่าให้ ไม่มี credentials ก็ไม่เป็นไร
+  const { error: saveError } = existing
+    ? await admin.from('marketplace_channels').update(values).eq('id', existing.id)
+    : await admin.from('marketplace_channels').insert({ platform, ...values })
 
   if (saveError) return NextResponse.json({ error: saveError.message }, { status: 500 })
   return NextResponse.json({ ok: true })

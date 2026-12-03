@@ -10,31 +10,39 @@
 // (เหตุผลเดียวกันคือห้ามเอาไฟล์เก่ามาใช้ซ้ำ ต้องโหลดใหม่ทุกครั้ง ไม่งั้นสต็อกเก่าจะถูกยัดกลับไป)
 
 import type { XlsxDoc } from './xlsx'
+import { publishableStock, sellableOnHand, DEFAULT_STOCK_RULE, type StockRule } from './stock-publish'
 
 export interface StockProduct {
   sku: string | null
   name: string
   on_shopee: boolean
   is_service: boolean
-  product_lots?: { quantity: number }[] | null
+  product_lots?: { quantity: number; expiry_date?: string | null }[] | null
 }
 
 export interface FillResult {
   stockColumn: string
   extraStockColumns: string[]
-  filled: { sku: string; name: string; stock: number }[]
+  /** stock = ตัวเลขที่เขียนลงไฟล์ (หักกันชนแล้ว) · onHand = ของจริงในระบบ ไว้ให้คนอ่านเทียบ */
+  filled: { sku: string; name: string; stock: number; onHand: number }[]
   duplicateSkus: string[]
   unmatchedRows: { sku: string; name: string }[]
   unflagged: { sku: string; name: string }[]
-  missingFromFile: { sku: string; name: string; stock: number }[]
+  missingFromFile: { sku: string; name: string; stock: number; onHand: number }[]
   noSku: string[]
 }
 
 // Shopee วางแถวหัวตาราง/metadata ไว้ต้นไฟล์ไม่กี่แถว (คีย์ et_title_*, รหัสเทมเพลต, ชื่อคอลัมน์ภาษาไทย)
 const HEADER_ROWS = 4
 
+/** ของจริงที่ยังไม่หมดอายุ — ตัวเลขดิบ ยังไม่หักกันชน */
 export function stockOf(p: StockProduct) {
-  return (p.product_lots ?? []).reduce((sum, l) => sum + l.quantity, 0)
+  return sellableOnHand(p.product_lots)
+}
+
+/** ตัวเลขที่จะเขียนลงไฟล์ Shopee — กฎเดียวกับที่ดันขึ้น Lazada */
+export function shopeeStockOf(p: StockProduct, rule: StockRule) {
+  return publishableStock(p.product_lots, rule)
 }
 
 function normalizeSku(s: string) {
@@ -53,7 +61,11 @@ function columnLabels(rows: string[][], keyRow: number) {
   )
 }
 
-export function fillShopeeStock(doc: XlsxDoc, products: StockProduct[]): FillResult {
+export function fillShopeeStock(
+  doc: XlsxDoc,
+  products: StockProduct[],
+  rule: StockRule = DEFAULT_STOCK_RULE,
+): FillResult {
   const rows = doc.rows
   const keyRow = rows.findIndex((r) => r.some((c) => c.startsWith('et_title_')))
   if (keyRow < 0) {
@@ -137,9 +149,15 @@ export function fillShopeeStock(doc: XlsxDoc, products: StockProduct[]): FillRes
     }
 
     const product = bySku.get(key)!
-    const stock = Math.max(0, Math.round(stockOf(product)))
+    // เขียนตัวเลขที่หักกันชนแล้ว ไม่ใช่ของจริง — ไฟล์นี้ไปโผล่เป็นสต็อกหน้าร้าน Shopee ตรงๆ
+    const stock = shopeeStockOf(product, rule)
     doc.setNumber(r, stockCol, stock)
-    result.filled.push({ sku: product.sku!, name: name || product.name, stock })
+    result.filled.push({
+      sku: product.sku!,
+      name: name || product.name,
+      stock,
+      onHand: Math.max(0, Math.round(stockOf(product))),
+    })
     if (!product.on_shopee && !hits.has(key)) {
       result.unflagged.push({ sku: product.sku!, name: product.name })
     }
@@ -149,7 +167,12 @@ export function fillShopeeStock(doc: XlsxDoc, products: StockProduct[]): FillRes
   result.duplicateSkus = [...hits].filter(([, n]) => n > 1).map(([sku]) => sku)
   result.missingFromFile = flagged
     .filter((p) => p.sku?.trim() && !hits.has(normalizeSku(p.sku)))
-    .map((p) => ({ sku: p.sku!, name: p.name, stock: Math.max(0, Math.round(stockOf(p))) }))
+    .map((p) => ({
+      sku: p.sku!,
+      name: p.name,
+      stock: shopeeStockOf(p, rule),
+      onHand: Math.max(0, Math.round(stockOf(p))),
+    }))
 
   return result
 }

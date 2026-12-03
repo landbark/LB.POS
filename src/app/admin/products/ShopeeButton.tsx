@@ -5,7 +5,8 @@ import { Store, X, Download, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { downloadCsv } from '@/lib/csv'
 import { openXlsx, downloadBlob } from '@/lib/xlsx'
-import { fillShopeeStock, stockOf, type FillResult, type StockProduct } from '@/lib/shopeeStockFile'
+import { fillShopeeStock, shopeeStockOf, stockOf, type FillResult, type StockProduct } from '@/lib/shopeeStockFile'
+import type { StockRule } from '@/lib/stock-publish'
 
 interface Product extends StockProduct {
   barcode: string | null
@@ -26,7 +27,7 @@ function today() {
  *
  * ยังไม่ยิง Shopee API ให้ตรงๆ เพราะต้องมี Partner ID/Key และต้องให้ร้านกดอนุญาตก่อน (src/lib/shopee.ts รออยู่)
  */
-export default function ShopeeButton({ products }: { products: Product[] }) {
+export default function ShopeeButton({ products, rule }: { products: Product[]; rule: StockRule }) {
   const flagged = products.filter((p) => p.on_shopee)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -44,7 +45,7 @@ export default function ShopeeButton({ products }: { products: Product[] }) {
     setBusy(true)
     try {
       const doc = await openXlsx(file)
-      const filled = fillShopeeStock(doc, products)
+      const filled = fillShopeeStock(doc, products, rule)
       setResult(filled)
       if (filled.filled.length === 0) {
         toast.error('จับคู่ SKU ในไฟล์กับสินค้าในระบบไม่ได้เลย — ยังไม่ได้ออกไฟล์')
@@ -67,13 +68,14 @@ export default function ShopeeButton({ products }: { products: Product[] }) {
     }
     downloadCsv(
       [
-        ['SKU', 'ชื่อสินค้า', 'บาร์โค้ด', 'ราคาขาย', 'สต็อคคงเหลือ', 'หน่วย'],
+        ['SKU', 'ชื่อสินค้า', 'บาร์โค้ด', 'ราคาขาย', 'สต็อคคงเหลือ', 'ลง Shopee', 'หน่วย'],
         ...flagged.map((p) => [
           p.sku ?? '',
           p.name,
           p.barcode ?? '',
           String(p.price),
           p.is_service ? '' : String(stockOf(p)),
+          p.is_service ? '' : String(shopeeStockOf(p, rule)),
           p.unit,
         ]),
       ],
@@ -124,6 +126,11 @@ export default function ShopeeButton({ products }: { products: Product[] }) {
                     </li>
                     <li>อัปโหลดไฟล์ที่ได้กลับขึ้น Shopee ที่หน้าเดิม</li>
                   </ol>
+                  <p className="text-sm text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+                    ตัวเลขที่เติมลงไฟล์ <span className="font-medium">ไม่ใช่สต็อคจริง</span> — กันไว้ให้หน้าร้าน{' '}
+                    {rule.stock_buffer} ชิ้น และของที่เหลือน้อยกว่า {rule.min_stock_to_list} ชิ้นจะลง 0
+                    (เช่น มี 5 → ลง {Math.max(0, 5 - rule.stock_buffer)}) แก้ตัวเลขนี้ได้ที่ ตั้งค่า → ช่องทางขายออนไลน์
+                  </p>
                   <p className="text-sm text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
                     โหลดไฟล์จาก Shopee ใหม่ทุกครั้งที่จะอัปเดต — ห้ามใช้ไฟล์เก่าซ้ำ เพราะแถวที่ระบบจับคู่ไม่ได้
                     จะพาสต็อกเก่าในไฟล์นั้นกลับขึ้น Shopee ไปด้วย
@@ -173,6 +180,14 @@ export default function ShopeeButton({ products }: { products: Product[] }) {
                     </p>
                   )}
 
+                  {result.filled.some((r) => r.stock < r.onHand) && (
+                    <p className="text-sm text-gray-600 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+                      ตัวเลขในไฟล์หักกันชนแล้ว — ลง 0 ทั้งหมด{' '}
+                      <span className="font-medium">{result.filled.filter((r) => r.stock === 0).length}</span> รายการ
+                      (ของเหลือน้อยกว่า {rule.min_stock_to_list} ชิ้น) · ที่เหลือลงน้อยกว่าของจริง {rule.stock_buffer} ชิ้น
+                    </p>
+                  )}
+
                   {result.duplicateSkus.length > 0 && (
                     <p className="text-sm text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
                       SKU ที่โผล่หลายแถวในไฟล์ (สินค้ามีตัวเลือกย่อย) ทุกแถวได้สต็อกก้อนเดียวกัน ตรวจก่อนอัปโหลด:{' '}
@@ -193,7 +208,9 @@ export default function ShopeeButton({ products }: { products: Product[] }) {
                   <ResultList
                     title={`ติดธง Shopee แต่ไม่มีในไฟล์ ${result.missingFromFile.length} รายการ`}
                     hint="ตอนโหลดเทมเพลตอาจเลือกสินค้าไม่ครบ หรือ SKU ฝั่ง Shopee ยังไม่ตรงกับของเรา"
-                    rows={result.missingFromFile.map((r) => `${r.sku} — ${r.name} (คงเหลือ ${r.stock})`)}
+                    rows={result.missingFromFile.map(
+                      (r) => `${r.sku} — ${r.name} (คงเหลือ ${r.onHand} · ควรลง Shopee ${r.stock})`,
+                    )}
                   />
                   <ResultList
                     title={`ติดธง Shopee แต่ยังไม่มี SKU ${result.noSku.length} รายการ`}

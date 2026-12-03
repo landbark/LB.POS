@@ -5,6 +5,7 @@ import { Plus, Boxes } from 'lucide-react'
 import ProductsTable from './ProductsTable'
 import BulkImportButton from './BulkImportButton'
 import ShopeeButton from './ShopeeButton'
+import { getStockRule } from '@/lib/marketplace'
 
 // เลือกเฉพาะคอลัมน์ที่ตารางกับปุ่ม Shopee ใช้จริง — `*` ลากคอลัมน์ยาวๆ (คำอธิบายเว็บ, ฉลากยา,
 // สรรพคุณ) มาด้วยทั้งที่หน้านี้ไม่ได้แสดง กลายเป็นหลายร้อย KB ที่ต้องส่งไป browser ทุกครั้ง
@@ -37,13 +38,16 @@ export default async function ProductsPage() {
     supabase.from('suppliers').select('id, name').order('name'),
   ])
 
+  // ไฟล์สต็อก Shopee ต้องใช้กฎกันชนเดียวกับที่ตั้งไว้ในหน้าตั้งค่า (ตั้งได้แม้ยังไม่ได้ต่อ API)
+  const shopeeRule = await getStockRule('shopee')
+
   return (
     <div>
       {/* จอเล็กเรียงลงมาเป็นแถว — เดิมยัดชื่อหน้ากับปุ่มสี่อันไว้บรรทัดเดียว ตัวอักษรแตกเป็นคำละบรรทัด */}
       <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <h1 className="text-2xl font-bold text-gray-900">สินค้า</h1>
         <div className="flex flex-wrap items-center gap-2">
-          <ShopeeButton products={products as never} />
+          <ShopeeButton products={products as never} rule={shopeeRule} />
           <BulkImportButton
             categories={categories ?? []}
             units={units ?? []}

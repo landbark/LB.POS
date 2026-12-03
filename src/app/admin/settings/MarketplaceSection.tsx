@@ -15,6 +15,10 @@ const PLATFORMS = [
     idLabel: 'Partner ID',
     keyLabel: 'Partner Key',
     buttonClass: 'bg-orange-500 hover:bg-orange-600',
+    // ยังยิง API ไม่ได้ แต่ตั้งกฎกันชนไว้ได้ — ไฟล์ Mass Update ที่หน้าสินค้าใช้ตัวเลขชุดนี้
+    canStockRule: true,
+    stockRuleNote:
+      'Shopee ยังต่อ API ไม่ได้ ตัวเลขนี้ใช้ตอนเติมสต็อกลงไฟล์ Mass Update ที่หน้า สินค้า → ปุ่ม Shopee',
   },
   {
     platform: 'lazada' as const,
@@ -23,6 +27,7 @@ const PLATFORMS = [
     keyLabel: 'App Secret',
     buttonClass: 'bg-blue-600 hover:bg-blue-700',
     // Lazada เท่านั้นที่ต่อ API ซิงค์สต็อกได้จริง — Shopee ไม่เปิด Open Platform ให้ร้านรายย่อย
+    canStockRule: true,
     canSyncStock: true,
   },
 ]
@@ -70,7 +75,9 @@ function ChannelCard({
     idLabel: string
     keyLabel: string
     buttonClass: string
+    canStockRule?: boolean
     canSyncStock?: boolean
+    stockRuleNote?: string
   }
   channel: MarketplaceChannel | null
 }) {
@@ -175,7 +182,14 @@ function ChannelCard({
         </a>
       )}
 
-      {config.canSyncStock && channel?.connected && <StockSyncPanel channel={channel} />}
+      {config.canStockRule && (!config.canSyncStock || channel?.connected) && (
+        <StockSyncPanel
+          platform={config.platform}
+          channel={channel}
+          canSync={!!config.canSyncStock && !!channel?.connected}
+          note={config.stockRuleNote}
+        />
+      )}
     </div>
   )
 }
@@ -187,10 +201,21 @@ function ChannelCard({
  * ได้ทันทีที่ลูกค้ายื่นเงิน ขณะที่ออเดอร์ออนไลน์เข้ามาช้ากว่า ถ้าโชว์ตัวเลขจริงเป๊ะ ๆ
  * จะเจอกรณีรับออเดอร์ของที่เพิ่งขายหน้าร้านไป — Lazada ตัดคะแนนร้านหนักเวลาผู้ขายยกเลิกออเดอร์
  */
-function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
+function StockSyncPanel({
+  platform,
+  channel,
+  canSync,
+  note,
+}: {
+  platform: MarketplacePlatform
+  /** null ได้ — Shopee ยังไม่มีแถวของตัวเองจนกว่าจะกดบันทึกครั้งแรก */
+  channel: MarketplaceChannel | null
+  canSync: boolean
+  note?: string
+}) {
   const router = useRouter()
-  const [buffer, setBuffer] = useState(String(channel.stock_buffer))
-  const [minStock, setMinStock] = useState(String(channel.min_stock_to_list))
+  const [buffer, setBuffer] = useState(String(channel?.stock_buffer ?? 2))
+  const [minStock, setMinStock] = useState(String(channel?.min_stock_to_list ?? 3))
   const [busy, setBusy] = useState<'save' | 'import' | 'sync' | null>(null)
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [elapsed, setElapsed] = useState(0)
@@ -215,7 +240,7 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
   }
 
   const dirty =
-    buffer !== String(channel.stock_buffer) || minStock !== String(channel.min_stock_to_list)
+    buffer !== String(channel?.stock_buffer ?? 2) || minStock !== String(channel?.min_stock_to_list ?? 3)
 
   async function saveSettings() {
     setBusy('save')
@@ -223,7 +248,7 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        platform: channel.platform,
+        platform,
         stock_buffer: Number(buffer),
         min_stock_to_list: Number(minStock),
       }),
@@ -274,10 +299,21 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
 
   return (
     <div className="mt-4 pt-4 border-t border-gray-100">
-      <p className="text-sm font-medium text-gray-900 mb-1">ซิงค์สต็อกอัตโนมัติ</p>
+      <p className="text-sm font-medium text-gray-900 mb-1">
+        {canSync ? 'ซิงค์สต็อกอัตโนมัติ' : 'กันสต็อกไว้ให้หน้าร้าน'}
+      </p>
       <p className="text-xs text-gray-500 mb-3">
-        ใช้สต็อคกองเดียวกับหน้าร้าน ไม่ต้องแบ่ง · ตัดให้ทุกครั้งที่ปิดบิล และเทียบใหม่ทั้งร้านทุกเช้า 07:45
-        {channel.linked_products ? ` · จับคู่ไว้ ${channel.linked_products} รายการ` : ' · ยังไม่ได้ดึงรายการสินค้า'}
+        ใช้สต็อคกองเดียวกับหน้าร้าน ไม่ต้องแบ่ง
+        {canSync ? (
+          <>
+            {' '}· ตัดให้ทุกครั้งที่ปิดบิล และเทียบใหม่ทั้งร้านทุกเช้า 07:45
+            {channel?.linked_products
+              ? ` · จับคู่ไว้ ${channel.linked_products} รายการ`
+              : ' · ยังไม่ได้ดึงรายการสินค้า'}
+          </>
+        ) : (
+          note && <> · {note}</>
+        )}
       </p>
 
       <div className="flex flex-wrap gap-3 mb-3">
@@ -309,18 +345,22 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
             {busy === 'save' ? 'กำลังบันทึก...' : 'บันทึกค่ากันชน'}
           </button>
         )}
-        <button
-          onClick={importListings} disabled={busy !== null}
-          className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg"
-        >
-          {busy === 'import' ? `กำลังดึง... ${elapsed} วิ` : 'ดึงรายการสินค้าจาก ' + channel.platform}
-        </button>
-        <button
-          onClick={syncNow} disabled={busy !== null || !channel.linked_products}
-          className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg"
-        >
-          {busy === 'sync' ? `กำลังซิงค์... ${elapsed} วิ` : 'ซิงค์สต็อกเดี๋ยวนี้'}
-        </button>
+        {canSync && (
+          <>
+            <button
+              onClick={importListings} disabled={busy !== null}
+              className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg"
+            >
+              {busy === 'import' ? `กำลังดึง... ${elapsed} วิ` : `ดึงรายการสินค้าจาก ${platform}`}
+            </button>
+            <button
+              onClick={syncNow} disabled={busy !== null || !channel?.linked_products}
+              className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg"
+            >
+              {busy === 'sync' ? `กำลังซิงค์... ${elapsed} วิ` : 'ซิงค์สต็อกเดี๋ยวนี้'}
+            </button>
+          </>
+        )}
       </div>
       {(busy === 'sync' || busy === 'import') && (
         <p className="text-xs text-amber-700 mt-2">
