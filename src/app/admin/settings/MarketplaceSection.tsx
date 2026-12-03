@@ -22,6 +22,8 @@ const PLATFORMS = [
     idLabel: 'App Key',
     keyLabel: 'App Secret',
     buttonClass: 'bg-blue-600 hover:bg-blue-700',
+    // Lazada เท่านั้นที่ต่อ API ซิงค์สต็อกได้จริง — Shopee ไม่เปิด Open Platform ให้ร้านรายย่อย
+    canSyncStock: true,
   },
 ]
 
@@ -62,7 +64,14 @@ function ChannelCard({
   config,
   channel,
 }: {
-  config: { platform: MarketplacePlatform; label: string; idLabel: string; keyLabel: string; buttonClass: string }
+  config: {
+    platform: MarketplacePlatform
+    label: string
+    idLabel: string
+    keyLabel: string
+    buttonClass: string
+    canSyncStock?: boolean
+  }
   channel: MarketplaceChannel | null
 }) {
   const router = useRouter()
@@ -165,6 +174,130 @@ function ChannelCard({
           <Link2 size={14} /> เชื่อมต่อร้าน {config.label}
         </a>
       )}
+
+      {config.canSyncStock && channel?.connected && <StockSyncPanel channel={channel} />}
+    </div>
+  )
+}
+
+/**
+ * ตั้งค่าและสั่งซิงค์สต็อกขึ้นมาร์เก็ตเพลส
+ *
+ * สต็อคมีกองเดียวใช้ร่วมกับหน้าร้าน — ไม่แบ่ง แต่กันไว้ไม่ดันขึ้นทั้งหมด เพราะหน้าร้านตัดสต็อค
+ * ได้ทันทีที่ลูกค้ายื่นเงิน ขณะที่ออเดอร์ออนไลน์เข้ามาช้ากว่า ถ้าโชว์ตัวเลขจริงเป๊ะ ๆ
+ * จะเจอกรณีรับออเดอร์ของที่เพิ่งขายหน้าร้านไป — Lazada ตัดคะแนนร้านหนักเวลาผู้ขายยกเลิกออเดอร์
+ */
+function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
+  const router = useRouter()
+  const [buffer, setBuffer] = useState(String(channel.stock_buffer))
+  const [minStock, setMinStock] = useState(String(channel.min_stock_to_list))
+  const [busy, setBusy] = useState<'save' | 'import' | 'sync' | null>(null)
+
+  const dirty =
+    buffer !== String(channel.stock_buffer) || minStock !== String(channel.min_stock_to_list)
+
+  async function saveSettings() {
+    setBusy('save')
+    const res = await fetch('/api/admin/marketplace/channels', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        platform: channel.platform,
+        stock_buffer: Number(buffer),
+        min_stock_to_list: Number(minStock),
+      }),
+    })
+    const data = await res.json()
+    setBusy(null)
+    if (!res.ok) return toast.error('บันทึกไม่สำเร็จ: ' + (data.error ?? ''))
+    toast.success('บันทึกแล้ว — ใช้ตั้งแต่รอบซิงค์ถัดไป')
+    router.refresh()
+  }
+
+  async function importListings() {
+    setBusy('import')
+    const res = await fetch('/api/admin/marketplace/import', { method: 'POST' })
+    const data = await res.json()
+    setBusy(null)
+    if (!res.ok) return toast.error('ดึงรายการไม่สำเร็จ: ' + (data.error ?? ''))
+    toast.success(
+      `จับคู่ได้ ${data.synced} รายการจาก ${data.listings} ประกาศ` +
+        (data.unmatchedCount ? ` · ไม่พบใน POS ${data.unmatchedCount} SKU` : ''),
+      { duration: 7000 }
+    )
+    router.refresh()
+  }
+
+  async function syncNow() {
+    setBusy('sync')
+    const res = await fetch('/api/marketplace/sync-stock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // ไม่ส่ง productIds = ทั้งร้าน แต่ route บังคับให้ระบุ จึงสั่งผ่านปุ่มนี้ด้วย all: true
+      body: JSON.stringify({ all: true }),
+    })
+    const data = await res.json()
+    setBusy(null)
+    if (!res.ok) return toast.error('ซิงค์ไม่สำเร็จ: ' + (data.error ?? ''))
+    if (data.skipped) return toast(data.skipped)
+    toast.success(
+      `ดันขึ้น ${data.pushed} รายการ · ไม่เปลี่ยน ${data.unchanged}` +
+        (data.failed ? ` · พลาด ${data.failed}` : ''),
+      { duration: 7000 }
+    )
+    router.refresh()
+  }
+
+  return (
+    <div className="mt-4 pt-4 border-t border-gray-100">
+      <p className="text-sm font-medium text-gray-900 mb-1">ซิงค์สต็อกอัตโนมัติ</p>
+      <p className="text-xs text-gray-500 mb-3">
+        ใช้สต็อคกองเดียวกับหน้าร้าน ไม่ต้องแบ่ง · ตัดให้ทุกครั้งที่ปิดบิล และเทียบใหม่ทั้งร้านทุกเช้า 07:45
+        {channel.linked_products ? ` · จับคู่ไว้ ${channel.linked_products} รายการ` : ' · ยังไม่ได้ดึงรายการสินค้า'}
+      </p>
+
+      <div className="flex flex-wrap gap-3 mb-3">
+        <div>
+          <label className="block text-xs font-medium text-gray-600 mb-1">กันไว้ให้หน้าร้าน (ชิ้น)</label>
+          <input
+            type="number" min={0} value={buffer} onChange={(e) => setBuffer(e.target.value)}
+            className="w-28 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-gray-600 mb-1">ต่ำกว่านี้ไม่ขึ้นขาย</label>
+          <input
+            type="number" min={0} value={minStock} onChange={(e) => setMinStock(e.target.value)}
+            className="w-28 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+      </div>
+      <p className="text-xs text-gray-400 mb-3">
+        เหลือ {Number(minStock) || 0} ชิ้นหรือน้อยกว่า → โชว์ 0 · มากกว่านั้น → โชว์ สต็อคจริงลบ {Number(buffer) || 0}
+      </p>
+
+      <div className="flex flex-wrap gap-2">
+        {dirty && (
+          <button
+            onClick={saveSettings} disabled={busy !== null}
+            className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg"
+          >
+            {busy === 'save' ? 'กำลังบันทึก...' : 'บันทึกค่ากันชน'}
+          </button>
+        )}
+        <button
+          onClick={importListings} disabled={busy !== null}
+          className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg"
+        >
+          {busy === 'import' ? 'กำลังดึง...' : 'ดึงรายการสินค้าจาก ' + channel.platform}
+        </button>
+        <button
+          onClick={syncNow} disabled={busy !== null || !channel.linked_products}
+          className="border border-gray-300 hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg"
+        >
+          {busy === 'sync' ? 'กำลังซิงค์...' : 'ซิงค์สต็อกเดี๋ยวนี้'}
+        </button>
+      </div>
     </div>
   )
 }

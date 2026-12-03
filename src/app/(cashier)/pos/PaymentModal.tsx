@@ -466,6 +466,14 @@ export default function PaymentModal({
       body: JSON.stringify({ transactionId: tx.id }),
     }).catch(() => {})
 
+    // ดันสต็อกที่เหลือขึ้นมาร์เก็ตเพลส — งานเสริมเหมือนกัน ไม่ให้บิลค้างเพราะ Lazada ตอบช้า
+    // พลาดตรงนี้ไม่เสียหาย รอบกวาดตอนเช้า (/api/cron/lazada-stock) เทียบใหม่ทั้งร้านอยู่แล้ว
+    fetch('/api/marketplace/sync-stock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ productIds: [...new Set(cart.map((item) => item.product.id))] }),
+    }).catch(() => {})
+
     setLoading(false)
     setCompletedTxId(tx.id)
     displayChannelRef.current?.postMessage({

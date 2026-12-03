@@ -841,6 +841,12 @@ export interface MarketplaceChannel {
   active: boolean
   connected: boolean
   updated_at: string
+  /** จำนวนที่กันไว้ให้หน้าร้าน ไม่ดันขึ้นขายบนมาร์เก็ตเพลส */
+  stock_buffer: number
+  /** สต็อคต่ำกว่านี้ให้ขึ้น 0 ไม่ต้องเสี่ยงกับของชิ้นท้าย ๆ */
+  min_stock_to_list: number
+  /** จำนวนสินค้าที่จับคู่ประกาศไว้แล้วและเปิดซิงค์อยู่ */
+  linked_products?: number
 }
 
 export interface ProductMarketplaceLink {

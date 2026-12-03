@@ -50,3 +50,30 @@ export async function POST(request: NextRequest) {
   if (saveError) return NextResponse.json({ error: saveError.message }, { status: 500 })
   return NextResponse.json({ ok: true })
 }
+
+// ปรับค่ากันชนสต็อกของช่องทางนั้น — ไม่แตะ credentials/token (จะได้ไม่ต้องกดเชื่อมต่อร้านใหม่)
+export async function PATCH(request: NextRequest) {
+  const { error } = await requireAdmin()
+  if (error) return error
+
+  const body = await request.json()
+  const platform = body.platform as MarketplacePlatform
+  if (!['shopee', 'tiktok', 'lazada'].includes(platform)) {
+    return NextResponse.json({ error: 'ไม่รู้จักช่องทางนี้' }, { status: 400 })
+  }
+
+  const buffer = Number(body.stock_buffer)
+  const minStock = Number(body.min_stock_to_list)
+  if (!Number.isInteger(buffer) || buffer < 0 || !Number.isInteger(minStock) || minStock < 0) {
+    return NextResponse.json({ error: 'ตัวเลขต้องเป็นจำนวนเต็มไม่ติดลบ' }, { status: 400 })
+  }
+
+  const admin = createAdminClient()
+  const { error: saveError } = await admin
+    .from('marketplace_channels')
+    .update({ stock_buffer: buffer, min_stock_to_list: minStock, updated_at: new Date().toISOString() })
+    .eq('platform', platform)
+
+  if (saveError) return NextResponse.json({ error: saveError.message }, { status: 500 })
+  return NextResponse.json({ ok: true })
+}

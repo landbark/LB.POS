@@ -17,6 +17,8 @@ interface CronEnv {
 
 // ตารางเดียวกับที่ประกาศไว้ใน wrangler.jsonc
 const JOBS: Record<string, string> = {
+  // 00:45 UTC = 07:45 ไทย — เทียบสต็อกขึ้น Lazada ก่อนร้านเปิด ของเข้า/ปรับสต็อคเมื่อวานจะตรงตั้งแต่เช้า
+  '45 0 * * *': '/api/cron/lazada-stock',
   '0 1 * * *': '/api/cron/stock-alerts',
   '30 1 * * *': '/api/cron/expire-points',
   '0 13 * * *': '/api/cron/daily-summary',
