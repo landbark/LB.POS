@@ -11,6 +11,7 @@
     "deploy": "./scripts/deploy-cf.sh",
     "deploy:worker": "./scripts/deploy-cf.sh",
     "deploy:cache": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "deploy:cron": "./scripts/deploy-cron.sh",
     "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
   },
   "dependencies": {
