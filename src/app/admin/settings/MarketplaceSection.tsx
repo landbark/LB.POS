@@ -240,8 +240,11 @@ function StockSyncPanel({ channel }: { channel: MarketplaceChannel }) {
     setBusy(null)
     if (!res.ok) return toast.error('ซิงค์ไม่สำเร็จ: ' + (data.error ?? ''))
     if (data.skipped) return toast(data.skipped)
+    // ดัน 0 ไม่ได้แปลว่าพัง — แปลว่า Lazada ตรงกับ POS อยู่แล้ว ต้องบอกให้ชัดไม่งั้นเข้าใจผิด
     toast.success(
-      `ดันขึ้น ${data.pushed} รายการ · ไม่เปลี่ยน ${data.unchanged}` +
+      (data.pushed
+        ? `อัปเดตขึ้น Lazada ${data.pushed} รายการ · อีก ${data.unchanged} ตรงกันอยู่แล้ว`
+        : `Lazada ตรงกับสต็อคใน POS อยู่แล้วทั้ง ${data.unchanged} รายการ ไม่มีอะไรต้องแก้`) +
         (data.failed ? ` · พลาด ${data.failed}` : ''),
       { duration: 7000 }
     )
