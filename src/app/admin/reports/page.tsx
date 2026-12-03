@@ -1,17 +1,33 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { fetchAll } from '@/lib/supabase/fetch-all'
-import { thaiDayRange, thaiMonthStart } from '@/lib/thaiDate'
+import { shiftMonth, thaiDayRange, thaiMonthLabel, thaiToday } from '@/lib/thaiDate'
+import MonthPicker from './MonthPicker'
 import { sumByMethod, type PaidTransaction } from '@/lib/payments'
 import { isOwnMoney, OWN_MONEY_CHANNELS, CHANNEL_GROUP_COLOR, CHANNEL_LABEL, totalsByChannelGroup } from '@/lib/salesChannel'
 import { toOne } from '@/lib/supabase/embed'
 import type { StockMovementType } from '@/lib/types'
 import { IN_TYPES, MOVEMENT_LABEL, OUT_TYPES } from '@/lib/stockMovements'
 
-export default async function ReportsPage() {
+export default async function ReportsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ month?: string }>
+}) {
   const supabase = await createClient()
   const { startISO: today, endISO: tomorrow } = thaiDayRange()
-  const startOfMonth = thaiDayRange(thaiMonthStart()).startISO
+
+  // ?month=YYYY-MM ดูย้อนหลังได้ — ไม่ใส่ / ใส่เดือนอนาคต / รูปแบบผิด = เดือนนี้
+  const { month: monthParam } = await searchParams
+  const currentMonth = thaiToday().slice(0, 7)
+  const month = monthParam && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) && monthParam < currentMonth
+    ? monthParam
+    : currentMonth
+  const isCurrentMonth = month === currentMonth
+  const startOfMonth = thaiDayRange(`${month}-01`).startISO
+  const endOfMonth = thaiDayRange(`${shiftMonth(month, 1)}-01`).startISO
+  const monthName = isCurrentMonth ? 'เดือนนี้' : thaiMonthLabel(month)
+  const lastDayOfMonth = `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`
 
   // ยอดทั้งเดือนอาจเกิน 1000 แถว — ต้องไล่ดึงทีละหน้า ไม่งั้นตัวเลขจะขาดแบบไม่มี error
   const [todayTx, monthTx, { data: recentTx }, monthItems, { data: store }, monthMoves, { data: todayRefunds }, { data: monthRefunds }, monthReturnedItems] = await Promise.all([
@@ -21,13 +37,14 @@ export default async function ReportsPage() {
         .gte('created_at', today).lt('created_at', tomorrow).order('id').range(from, to)
     ),
     fetchAll((from, to) =>
-      supabase.from('transactions').select('total, sales_channel')
+      supabase.from('transactions').select('total, sales_channel, payment_method, transaction_payments(method, amount)')
         .neq('status', 'cancelled')
-        .gte('created_at', startOfMonth).order('id').range(from, to)
+        .gte('created_at', startOfMonth).lt('created_at', endOfMonth).order('id').range(from, to)
     ),
     supabase
       .from('transactions')
       .select('*, profiles!transactions_cashier_id_fkey(name), customers(name)')
+      .lt('created_at', endOfMonth)
       .order('created_at', { ascending: false })
       .limit(20),
     // แยกยอด VAT + รายได้บริการคลินิก ต้องดูรายสินค้า ไม่ใช่ระดับบิล — ตัดบิลที่ถูกยกเลิกออก
@@ -36,6 +53,7 @@ export default async function ReportsPage() {
         .from('transaction_items')
         .select('subtotal, vat_applicable, products(is_service), transactions!inner(created_at, status, sales_channel)')
         .gte('transactions.created_at', startOfMonth)
+        .lt('transactions.created_at', endOfMonth)
         .neq('transactions.status', 'cancelled')
         .in('transactions.sales_channel', OWN_MONEY_CHANNELS)
         .order('id')
@@ -48,13 +66,14 @@ export default async function ReportsPage() {
         .from('stock_movements')
         .select('type, quantity')
         .gte('created_at', startOfMonth)
+        .lt('created_at', endOfMonth)
         .order('id')
         .range(from, to)
     ),
     // เงินที่จ่ายคืนลูกค้าจากใบคืน — ส่วนที่เอาไปหักบิลใหม่ไม่ต้องหักซ้ำ เพราะ total ของบิลใหม่
     // หักให้แล้ว ที่เหลือ (คืนของล้วน / ของใหม่ถูกกว่า) ไม่มีบิลไหนสะท้อนเงินก้อนนี้
     supabase.from('returns').select('refund_amount').gt('refund_amount', 0).gte('created_at', today).lt('created_at', tomorrow),
-    supabase.from('returns').select('refund_amount').gt('refund_amount', 0).gte('created_at', startOfMonth),
+    supabase.from('returns').select('refund_amount').gt('refund_amount', 0).gte('created_at', startOfMonth).lt('created_at', endOfMonth),
     // ของที่รับคืนเดือนนี้ — หักออกจากฐาน VAT / รายได้บริการ เพราะของกลับมาอยู่ที่ร้านแล้ว
     fetchAll<{
       quantity: number
@@ -65,6 +84,7 @@ export default async function ReportsPage() {
         .from('return_items')
         .select('quantity, products(is_service), transaction_items(subtotal, quantity, vat_applicable), returns!inner(created_at)')
         .gte('returns.created_at', startOfMonth)
+        .lt('returns.created_at', endOfMonth)
         .order('id')
         .range(from, to) as never
     ),
@@ -107,7 +127,10 @@ export default async function ReportsPage() {
 
   // ขายผ่านแพลตฟอร์มเงินเข้าทางแพลตฟอร์ม ไม่ใช่เงินที่ร้านรับเอง — ไม่นับทั้งยอดและวิธีชำระ
   const ownTodayTx = (todayTx ?? []).filter((t) => isOwnMoney(t.sales_channel))
-  const paymentBreakdown = sumByMethod(ownTodayTx as PaidTransaction[])
+  // ดูเดือนเก่า "วันนี้" ไม่มีความหมาย — การ์ดวิธีชำระเลยสลับเป็นของทั้งเดือนที่เลือก
+  const paymentBreakdown = sumByMethod(
+    (isCurrentMonth ? ownTodayTx : (monthTx ?? []).filter((t) => isOwnMoney(t.sales_channel))) as PaidTransaction[]
+  )
 
   const todayRefundTotal = (todayRefunds ?? []).reduce((s, r) => s + Number(r.refund_amount), 0)
   const monthRefundTotal = (monthRefunds ?? []).reduce((s, r) => s + Number(r.refund_amount), 0)
@@ -129,9 +152,13 @@ export default async function ReportsPage() {
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">รายงาน</h1>
+      <div className="flex items-center justify-between gap-3 flex-wrap mb-6">
+        <h1 className="text-2xl font-bold text-gray-900">รายงาน</h1>
+        <MonthPicker month={month} currentMonth={currentMonth} />
+      </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+      <div className={`grid grid-cols-1 gap-4 mb-6 ${isCurrentMonth ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+        {isCurrentMonth && (
         <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-100">
           <p className="text-sm text-gray-500">ยอดขายวันนี้ <span className="text-xs text-gray-400">· ไม่รวมแพลตฟอร์ม</span></p>
           <p className="text-2xl font-bold text-gray-900 mt-1">
@@ -144,8 +171,9 @@ export default async function ReportsPage() {
             )}
           </p>
         </div>
+        )}
         <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-100">
-          <p className="text-sm text-gray-500">ยอดขายเดือนนี้ <span className="text-xs text-gray-400">· ไม่รวมแพลตฟอร์ม</span></p>
+          <p className="text-sm text-gray-500">ยอดขาย{monthName} <span className="text-xs text-gray-400">· ไม่รวมแพลตฟอร์ม</span></p>
           <p className="text-2xl font-bold text-gray-900 mt-1">
             ฿{monthTotal.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
           </p>
@@ -158,7 +186,7 @@ export default async function ReportsPage() {
         </div>
         <div className="bg-white rounded-xl p-5 shadow-sm border border-gray-100">
           <p className="text-sm text-gray-500 mb-2">
-            วิธีชำระวันนี้ <span className="text-xs text-gray-400">· ไม่รวมแพลตฟอร์ม</span>
+            วิธีชำระ{isCurrentMonth ? 'วันนี้' : monthName} <span className="text-xs text-gray-400">· ไม่รวมแพลตฟอร์ม</span>
           </p>
           <div className="space-y-1">
             {Object.entries(paymentBreakdown).map(([method, amount]) => (
@@ -181,8 +209,8 @@ export default async function ReportsPage() {
             <thead>
               <tr className="text-xs text-gray-500 border-b border-gray-100">
                 <th className="text-left font-medium pb-2">ช่องทาง</th>
-                <th className="text-right font-medium pb-2">วันนี้</th>
-                <th className="text-right font-medium pb-2">เดือนนี้</th>
+                {isCurrentMonth && <th className="text-right font-medium pb-2">วันนี้</th>}
+                <th className="text-right font-medium pb-2">{monthName}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
@@ -201,10 +229,12 @@ export default async function ReportsPage() {
                         </span>
                       )}
                     </td>
+                    {isCurrentMonth && (
                     <td className="py-2 text-right tabular-nums text-gray-700">
                       ฿{todayGroup.amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
                       <span className="text-xs text-gray-400"> · {todayGroup.count} บิล</span>
                     </td>
+                    )}
                     <td className="py-2 text-right tabular-nums font-semibold text-gray-900">
                       ฿{g.amount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
                       <span className="text-xs text-gray-400 font-normal"> · {g.count} บิล</span>
@@ -217,12 +247,12 @@ export default async function ReportsPage() {
         </div>
         <p className="text-xs text-gray-400 mt-3">
           ยอดตามราคาที่ลงบิล รวมทุกช่องทาง · ตัดบิลที่ยกเลิกออก · ยอดขายผ่าน Shopee/TikTok/Lazada
-          ไม่ถูกนับในการ์ด &quot;ยอดขายวันนี้/เดือนนี้&quot; ข้างบน เพราะเงินเข้าผ่านแพลตฟอร์ม
+          ไม่ถูกนับในการ์ดยอดขายข้างบน เพราะเงินเข้าผ่านแพลตฟอร์ม
         </p>
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
-        <h2 className="font-semibold text-gray-900 mb-3">รายได้เดือนนี้ แยกสินค้า / บริการคลินิก</h2>
+        <h2 className="font-semibold text-gray-900 mb-3">รายได้{monthName} แยกสินค้า / บริการคลินิก</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <p className="text-sm text-gray-500">ขายสินค้า</p>
@@ -238,8 +268,8 @@ export default async function ReportsPage() {
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
         <div className="flex items-baseline justify-between mb-3 gap-3 flex-wrap">
-          <h2 className="font-semibold text-gray-900">ยอดขายเดือนนี้ แยกตาม VAT</h2>
-          <Link href="/admin/reports/vat" className="text-sm text-blue-600 hover:text-blue-700 font-medium">
+          <h2 className="font-semibold text-gray-900">ยอดขาย{monthName} แยกตาม VAT</h2>
+          <Link href={`/admin/reports/vat?year=${month.slice(0, 4)}`} className="text-sm text-blue-600 hover:text-blue-700 font-medium">
             ดูรายปีเทียบเกณฑ์ 1.8 ล้าน →
           </Link>
         </div>
@@ -267,8 +297,8 @@ export default async function ReportsPage() {
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
         <div className="flex items-baseline justify-between mb-3 gap-3 flex-wrap">
-          <h2 className="font-semibold text-gray-900">ความเคลื่อนไหวสต็อคเดือนนี้</h2>
-          <Link href="/admin/reports/stock" className="text-sm text-blue-600 hover:text-blue-700 font-medium">
+          <h2 className="font-semibold text-gray-900">ความเคลื่อนไหวสต็อค{monthName}</h2>
+          <Link href={isCurrentMonth ? '/admin/reports/stock' : `/admin/reports/stock?from=${month}-01&to=${lastDayOfMonth}`} className="text-sm text-blue-600 hover:text-blue-700 font-medium">
             ดูแยกตามสินค้า / เลือกช่วงวัน →
           </Link>
         </div>
@@ -297,7 +327,7 @@ export default async function ReportsPage() {
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-x-auto">
         <div className="px-4 py-3 border-b border-gray-100">
-          <h2 className="font-semibold text-gray-900">รายการขายล่าสุด</h2>
+          <h2 className="font-semibold text-gray-900">รายการขายล่าสุด{isCurrentMonth ? '' : ` · ${monthName}`}</h2>
         </div>
         <table className="w-full">
           <thead className="bg-gray-50 border-b border-gray-100">
@@ -315,7 +345,9 @@ export default async function ReportsPage() {
               <tr key={tx.id} className="hover:bg-gray-50">
                 <td className="px-4 py-3 text-sm font-mono text-gray-600">{tx.transaction_number}</td>
                 <td className="px-4 py-3 text-sm text-gray-600">
-                  {new Date(tx.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}
+                  {isCurrentMonth
+                    ? new Date(tx.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })
+                    : new Date(tx.created_at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Bangkok' })}
                 </td>
                 <td className="px-4 py-3 text-sm text-gray-700">{toOne<{ name: string }>(tx.profiles)?.name ?? '—'}</td>
                 <td className="px-4 py-3 text-sm text-gray-700">{toOne<{ name: string }>(tx.customers)?.name ?? '—'}</td>

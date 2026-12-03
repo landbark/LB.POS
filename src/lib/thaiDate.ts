@@ -25,3 +25,18 @@ export function thaiDayRange(date = thaiToday()) {
   const startISO = new Date(`${date}T00:00:00+07:00`).toISOString()
   return { startISO, endISO: new Date(new Date(startISO).getTime() + 86400_000).toISOString() }
 }
+
+const MONTH_TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
+
+/** 'YYYY-MM' → 'พ.ย. 2569' */
+export function thaiMonthLabel(ym: string) {
+  const [y, m] = ym.split('-').map(Number)
+  return `${MONTH_TH[m - 1]} ${y + 543}`
+}
+
+/** เลื่อนเดือน 'YYYY-MM' ไป delta เดือน (ติดลบได้) */
+export function shiftMonth(ym: string, delta: number) {
+  const [y, m] = ym.split('-').map(Number)
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1))
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+}
