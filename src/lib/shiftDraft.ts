@@ -61,3 +61,34 @@ export function saveShiftDraft(d: Omit<ShiftDraft, 'savedAt'>) {
     // เบราว์เซอร์ปิด storage ไว้ — ไม่มีร่าง แต่ปิดกะได้ตามปกติ
   }
 }
+
+// ยอดนับส่งเวรระหว่างวัน (17.00 คนเช้าออก คนบ่ายอยู่ต่อ) — เก็บไว้เทียบตอนปิดกะ
+// ว่าส่วนต่างเกิดก่อนหรือหลังส่งเวร · ร้านมีคอมเครื่องเดียว เก็บในเครื่องพอ
+// ตัวจริงที่เจ้าของเห็นอยู่ในหมายเหตุของกะ (เขียนลงฐานข้อมูลตอนกดบันทึก)
+const HANDOVER_KEY = 'landbark-shift-handover'
+
+export interface ShiftHandover {
+  shiftId: string
+  at: string
+  counted: number
+  expected: number
+  /** ขาด(−)/เกิน(+) ตอนส่งเวร */
+  diff: number
+}
+
+export function loadHandover(shiftId: string): ShiftHandover | null {
+  try {
+    const h = JSON.parse(localStorage.getItem(HANDOVER_KEY) ?? 'null') as ShiftHandover | null
+    return h && h.shiftId === shiftId ? h : null
+  } catch {
+    return null
+  }
+}
+
+export function saveHandover(h: ShiftHandover) {
+  try {
+    localStorage.setItem(HANDOVER_KEY, JSON.stringify(h))
+  } catch {
+    // ไม่มี storage — ยังมีบรรทัดในหมายเหตุของกะอยู่
+  }
+}

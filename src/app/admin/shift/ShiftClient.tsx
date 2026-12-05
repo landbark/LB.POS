@@ -14,12 +14,15 @@ import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
 import OpenShiftModal from '@/components/OpenShiftModal'
 import { findOrphanSales, type OrphanSales } from '@/lib/shiftOpen'
-import { loadShiftDraft, saveShiftDraft, type FirstCount } from '@/lib/shiftDraft'
+import { loadHandover, loadShiftDraft, saveHandover, saveShiftDraft, type FirstCount, type ShiftHandover } from '@/lib/shiftDraft'
 import type { Shift, CashMovement } from '@/lib/types'
 
 const money = (n: number) => n.toLocaleString('th-TH', { minimumFractionDigits: 2 })
 const fmtDate = (d: string) =>
   new Date(d).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })
+const diffText = (d: number) =>
+  Math.abs(d) < 0.005 ? 'ตรงพอดี' : `${d > 0 ? 'เกิน' : 'ขาด'} ฿${money(Math.abs(d))}`
+
 const fmtTime = (iso: string) =>
   new Date(iso).toLocaleTimeString('th-TH', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' })
 
@@ -124,6 +127,8 @@ export default function ShiftClient({
   // firstCount = ยอดรอบแรกตอนยืนยัน · recounting = ใช้สิทธิ์นับซ้ำ (ครั้งเดียว) แล้ว
   const [firstCount, setFirstCount] = useState<FirstCount | null>(null)
   const [recounting, setRecounting] = useState(false)
+  // นับส่งเวร 17.00 (คนเช้าออก คนบ่ายอยู่ต่อ) — ไว้แยกตอนปิดกะว่าส่วนต่างเกิดก่อนหรือหลังส่งเวร
+  const [handover, setHandover] = useState<ShiftHandover | null>(null)
   // เวลาที่พิมพ์ใบสรุป — ตั้งตอนกดพิมพ์เท่านั้น (คิดตอน render จะได้ HTML ฝั่ง server ไม่ตรงกับ client)
   const [printedAt, setPrintedAt] = useState('')
   const [cashRefunds, setCashRefunds] = useState(0)
@@ -285,6 +290,7 @@ export default function ShiftClient({
       setBaseBank(d?.baseBank ?? null)
       setFirstCount(d?.firstCount ?? null)
       setRecounting(d?.recounting ?? false)
+      setHandover(loadHandover(shiftId))
       setRestoredAt(d?.savedAt ?? '')
       setDraftFor(shiftId)
     })
@@ -364,7 +370,15 @@ export default function ShiftClient({
       toast.error('กรุณานับเงินอย่างน้อย 1 ช่อง (ถ้าไม่มีให้ใส่ 0)')
       return
     }
-    if (loadingSummary) return
+    if (loadingSummary || !openShift) return
+    // หน้านี้ดึงยอดครั้งเดียวตอนเปิด — เปิดค้างไว้ตั้งแต่เช้า ยอดที่ควรมีจะขาดบิลช่วงหลังไป
+    // เช็กก่อนโชว์ผล ไม่งั้นขึ้นขาด/เกินปลอม ๆ แล้วเสียสิทธิ์นับซ้ำไปกับเลขที่ผิด
+    if (await findBillsAfterCount(openShift)) {
+      setLoadingSummary(true)
+      setReloadKey((k) => k + 1)
+      toast('มีบิลใหม่ตั้งแต่เปิดหน้านี้ — ดึงยอดล่าสุดให้แล้ว กดยืนยันยอดนับอีกครั้ง', { duration: 6000 })
+      return
+    }
     const missingBank = accounts.length > 0 && !bankChecked
     if (!(await confirmDialog({
       title: 'ยืนยันยอดนับ',
@@ -385,6 +399,52 @@ export default function ShiftClient({
     })
     setBaseCash(expectedCash)
     setBaseBank(bankChecked ? bankExpected : null)
+  }
+
+  /**
+   * นับส่งเวรระหว่างวัน — 17.00 คนเช้าออก นับเงินถ่ายรูปไว้ แล้วบันทึกลงหมายเหตุของกะ
+   * จากนั้นล้างใบนับ ให้คนปิดร้าน 20.00 นับใหม่แบบไม่เห็นยอดอีกรอบ
+   * (ไม่ล้าง = ช่องนับล็อกค้างจาก 17.00 คนปิดกะเหลือแค่สิทธิ์นับซ้ำ แล้วหมายเหตุจดยอด 17.00 เป็น "รอบแรก")
+   */
+  async function recordHandover() {
+    if (!openShift || !firstCount) return
+    if (!(await confirmDialog({
+      title: 'บันทึกยอดส่งเวร',
+      message:
+        `นับได้ ฿${money(counted)} · ควรมี ฿${money(expectedCash)} · ${diffText(difference)}` +
+        '\n\nถ่ายรูปสรุปเก็บไว้ก่อนนะ — กดแล้วระบบจดยอดนี้ไว้ในหมายเหตุของกะ แล้วล้างใบนับ ตอนปิดร้านค่อยนับใหม่',
+      confirmLabel: 'บันทึก ล้างใบนับ',
+      cancelLabel: 'ยังก่อน',
+      tone: 'primary',
+    })).confirmed) return
+    setLoading(true)
+    const supabase = createClient()
+    // อ่านหมายเหตุล่าสุดจากฐานข้อมูล — ของใน props อาจเก่ากว่า (มีคนแก้เงินตั้งต้นจากอีกเครื่อง)
+    const { data: cur } = await supabase.from('shifts').select('notes').eq('id', openShift.id).single()
+    const line =
+      `[นับส่งเวร ${stampNow()} โดย ${currentUserName || 'พนักงาน'}] นับได้ ฿${money(counted)} · ควรมี ฿${money(expectedCash)} · ${diffText(difference)}` +
+      (bankChecked ? ` · เข้าบัญชีจริง ฿${money(bankActual)} / ในระบบ ฿${money(bankExpected)}` : '')
+    const { error } = await supabase
+      .from('shifts')
+      .update({ notes: [cur?.notes?.trim(), line, recountNote()].filter(Boolean).join('\n') })
+      .eq('id', openShift.id)
+    setLoading(false)
+    if (error) {
+      toast.error('บันทึกไม่สำเร็จ: ' + error.message)
+      return
+    }
+    const h = { shiftId: openShift.id, at: new Date().toISOString(), counted, expected: expectedCash, diff: difference }
+    saveHandover(h)
+    setHandover(h)
+    setCounts({})
+    setTransfers({})
+    setKeepEdit(null)
+    setBaseCash(null)
+    setBaseBank(null)
+    setFirstCount(null)
+    setRecounting(false)
+    toast.success('บันทึกยอดส่งเวรแล้ว — ตอนปิดร้านนับใหม่ได้เลย')
+    router.refresh()
   }
 
   async function startRecount() {
@@ -624,6 +684,9 @@ export default function ShiftClient({
           openShift.notes?.trim(),
           notes.trim(),
           recountNote(),
+          handover
+            ? `ส่งเวร ${fmtTime(handover.at)} ${diffText(handover.diff)} → ช่วงหลังส่งเวร ${diffText(difference - handover.diff)}`
+            : '',
           carriedNote,
           movements.length > 0
             ? `เงินเข้าเก๊ะ ฿${money(cashIn)} · ออกจากเก๊ะ ฿${money(cashOut)} (${movements.length} รายการ)`
@@ -1184,6 +1247,11 @@ export default function ShiftClient({
                 </p>
               )}
               </div>
+              {handover && (
+                <p className="text-xs text-gray-500">
+                  ตอนส่งเวร {fmtTime(handover.at)} {diffText(handover.diff)} → ช่วงหลังส่งเวร <b>{diffText(difference - handover.diff)}</b>
+                </p>
+              )}
               {recounting ? (
                 <p className="text-xs text-amber-700 pt-1">
                   กำลังนับซ้ำ — รอบแรกนับได้ ฿{money(firstCount.cash)} — ถ้ายอดเปลี่ยน ระบบจะจดทั้งสองรอบไว้ในหมายเหตุตอนปิดกะ
@@ -1193,6 +1261,14 @@ export default function ShiftClient({
                   นับซ้ำอีกรอบ (ได้ครั้งเดียว)
                 </button>
               )}
+              <button
+                type="button"
+                onClick={recordHandover}
+                disabled={loading}
+                className="mt-2 w-full border-2 border-blue-200 text-blue-700 hover:bg-blue-50 disabled:opacity-50 text-sm font-medium px-3 py-2 rounded-lg"
+              >
+                นับส่งเวร (ยังไม่ปิดกะ) — บันทึกยอดนี้ แล้วล้างใบนับ
+              </button>
             </div>
           )}
 
