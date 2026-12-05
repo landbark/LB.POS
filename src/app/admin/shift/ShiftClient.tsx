@@ -14,7 +14,7 @@ import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
 import OpenShiftModal from '@/components/OpenShiftModal'
 import { findOrphanSales, type OrphanSales } from '@/lib/shiftOpen'
-import { loadShiftDraft, saveShiftDraft } from '@/lib/shiftDraft'
+import { loadShiftDraft, saveShiftDraft, type FirstCount } from '@/lib/shiftDraft'
 import type { Shift, CashMovement } from '@/lib/types'
 
 const money = (n: number) => n.toLocaleString('th-TH', { minimumFractionDigits: 2 })
@@ -119,6 +119,11 @@ export default function ShiftClient({
   const [restoredAt, setRestoredAt] = useState('')
   const [baseCash, setBaseCash] = useState<number | null>(null)
   const [baseBank, setBaseBank] = useState<number | null>(null)
+  // นับแบบไม่เห็นยอด — ก่อนกด "ยืนยันยอดนับ" หน้าจอไม่บอกว่าควรมีเท่าไหร่ ขาด/เกินเท่าไหร่
+  // เดิมโชว์ยอดที่ควรมีตั้งแต่ก่อนนับ พนักงานเลยนับแบบเล็งให้ตรงตัวเลขได้ (5 ธ.ค. 69)
+  // firstCount = ยอดรอบแรกตอนยืนยัน · recounting = ใช้สิทธิ์นับซ้ำ (ครั้งเดียว) แล้ว
+  const [firstCount, setFirstCount] = useState<FirstCount | null>(null)
+  const [recounting, setRecounting] = useState(false)
   // เวลาที่พิมพ์ใบสรุป — ตั้งตอนกดพิมพ์เท่านั้น (คิดตอน render จะได้ HTML ฝั่ง server ไม่ตรงกับ client)
   const [printedAt, setPrintedAt] = useState('')
   const [cashRefunds, setCashRefunds] = useState(0)
@@ -278,6 +283,8 @@ export default function ShiftClient({
       }
       setBaseCash(d?.baseCash ?? null)
       setBaseBank(d?.baseBank ?? null)
+      setFirstCount(d?.firstCount ?? null)
+      setRecounting(d?.recounting ?? false)
       setRestoredAt(d?.savedAt ?? '')
       setDraftFor(shiftId)
     })
@@ -286,8 +293,8 @@ export default function ShiftClient({
 
   useEffect(() => {
     if (!shiftId || draftFor !== shiftId) return
-    saveShiftDraft({ shiftId, counts, transfers, keepEdit, notes, baseCash, baseBank })
-  }, [shiftId, draftFor, counts, transfers, keepEdit, notes, baseCash, baseBank])
+    saveShiftDraft({ shiftId, counts, transfers, keepEdit, notes, baseCash, baseBank, firstCount, recounting })
+  }, [shiftId, draftFor, counts, transfers, keepEdit, notes, baseCash, baseBank, firstCount, recounting])
 
   async function clearDraft() {
     if (!(await confirmDialog({ message: 'ล้างใบนับที่กรอกไว้ทั้งหมดแล้วเริ่มนับใหม่?' })).confirmed) return
@@ -297,6 +304,8 @@ export default function ShiftClient({
     setNotes('')
     setBaseCash(null)
     setBaseBank(null)
+    setFirstCount(null)
+    setRecounting(false)
     setRestoredAt('')
   }
 
@@ -330,6 +339,9 @@ export default function ShiftClient({
   const movedBank = !loadingSummary && bankChecked && baseBank != null && Math.abs(bankDiff) >= 0.005
     ? bankExpected - baseBank : 0
   const hasMoved = Math.abs(movedCash) >= 0.005 || Math.abs(movedBank) >= 0.005
+  const revealed = firstCount != null
+  // ยืนยันแล้วช่องนับล็อก — แก้ได้อีกทีเฉพาะตอนกดนับซ้ำ
+  const locked = revealed && !recounting
   const countedDenoms: Record<number, number> = Object.fromEntries(
     DENOMS.map((d) => [d.value, qtyOf(counts, d.value)]),
   )
@@ -345,6 +357,44 @@ export default function ShiftClient({
   const cashToOwner = counted - leftover
   const denomLine = (c: Record<number, number>) =>
     DENOMS.filter((d) => c[d.value]).map((d) => `${d.label.replace(/^(แบงค์|เหรียญ)/, '')} ${c[d.value]}`).join(' · ')
+
+  /** ล็อกยอดนับรอบแรกแล้วค่อยโชว์ยอดที่ควรมี + ขาด/เกิน */
+  async function revealCount() {
+    if (!hasCount) {
+      toast.error('กรุณานับเงินอย่างน้อย 1 ช่อง (ถ้าไม่มีให้ใส่ 0)')
+      return
+    }
+    if (loadingSummary) return
+    const missingBank = accounts.length > 0 && !bankChecked
+    if (!(await confirmDialog({
+      title: 'ยืนยันยอดนับ',
+      message:
+        `นับเงินสดในเก๊ะได้ ฿${money(counted)}` +
+        (bankChecked ? `\nเข้าบัญชีจริง ฿${money(bankActual)}` : '') +
+        (missingBank ? '\n\nยังไม่ได้ใส่ยอดเข้าบัญชี (โอน + QR) — ใส่ก่อนจะแยกออกว่าเงินหายหรือกดช่องทางผิด' : '') +
+        '\n\nกดแล้วจะเห็นยอดที่ระบบคิดไว้และส่วนต่าง ถ้าไม่ตรงนับซ้ำได้อีกครั้งเดียว',
+      confirmLabel: 'ยืนยัน ดูผล',
+      cancelLabel: 'นับต่อ',
+      tone: 'primary',
+    })).confirmed) return
+    setFirstCount({
+      at: new Date().toISOString(),
+      cash: counted,
+      cashDiff: difference,
+      bank: bankChecked ? bankActual : null,
+    })
+    setBaseCash(expectedCash)
+    setBaseBank(bankChecked ? bankExpected : null)
+  }
+
+  async function startRecount() {
+    if (!(await confirmDialog({
+      message: 'นับเงินซ้ำอีกรอบ? ทำได้ครั้งเดียว — ยอดรอบแรกจะถูกจดไว้ในหมายเหตุของกะ เจ้าของเห็นทั้งสองรอบ',
+      confirmLabel: 'นับซ้ำ',
+      tone: 'primary',
+    })).confirmed) return
+    setRecounting(true)
+  }
 
   /**
    * บันทึกเงินเข้า-ออกเก๊ะ — ลงได้ทั้งตอนมีกะเปิดและตอนไม่มี
@@ -477,10 +527,34 @@ export default function ShiftClient({
     }
   }
 
+  // นับซ้ำแล้วยอดเปลี่ยน — จดรอบแรกไว้ เจ้าของจะได้เห็นว่ารอบแรกนับได้เท่าไหร่ก่อนรู้ส่วนต่าง
+  function recountNote() {
+    if (!firstCount) return ''
+    const cashChanged = Math.abs(counted - firstCount.cash) >= 0.005
+    const bankNow = bankChecked ? bankActual : null
+    const bankChanged = bankNow !== firstCount.bank &&
+      !(bankNow != null && firstCount.bank != null && Math.abs(bankNow - firstCount.bank) < 0.005)
+    if (!cashChanged && !bankChanged) return ''
+    const d = firstCount.cashDiff
+    const parts = [
+      cashChanged
+        ? `เงินสดรอบแรก ฿${money(firstCount.cash)} (${Math.abs(d) < 0.005 ? 'ตรง' : `${d > 0 ? 'เกิน' : 'ขาด'} ฿${money(Math.abs(d))}`}) → ปิดกะ ฿${money(counted)}`
+        : '',
+      bankChanged
+        ? `ยอดเข้าบัญชีรอบแรก ${firstCount.bank == null ? 'ไม่ได้กรอก' : `฿${money(firstCount.bank)}`} → ${bankNow == null ? 'ไม่ได้กรอก' : `฿${money(bankNow)}`}`
+        : '',
+    ].filter(Boolean)
+    return `[นับซ้ำหลังเห็นส่วนต่าง ${fmtTime(firstCount.at)}] ${parts.join(' · ')}`
+  }
+
   async function closeShift() {
     if (!openShift) return
     if (!hasCount) {
       toast.error('กรุณานับเงินอย่างน้อย 1 ช่อง (ถ้าไม่มีให้ใส่ 0)')
+      return
+    }
+    if (!firstCount) {
+      toast.error('กด "ยืนยันยอดนับ" ก่อน แล้วค่อยปิดกะ')
       return
     }
     // ยกบิลที่มาหลังนับเงินไปกะหน้า = ปิดกะที่เวลาก่อนบิลนั้น (บิลจะตกนอกกะนี้ แล้วเช้าพรุ่งนี้
@@ -549,6 +623,7 @@ export default function ShiftClient({
           // audit line ที่เขียนไว้ตอนเปิดกะ/แก้เงินตั้งต้น ต้องไม่หายไปตอนปิดกะ
           openShift.notes?.trim(),
           notes.trim(),
+          recountNote(),
           carriedNote,
           movements.length > 0
             ? `เงินเข้าเก๊ะ ฿${money(cashIn)} · ออกจากเก๊ะ ฿${money(cashOut)} (${movements.length} รายการ)`
@@ -607,6 +682,8 @@ export default function ShiftClient({
         setNotes('')
         setBaseCash(null)
         setBaseBank(null)
+        setFirstCount(null)
+        setRecounting(false)
         setRestoredAt('')
         router.refresh()
         return
@@ -631,6 +708,8 @@ export default function ShiftClient({
     setNotes('')
     setBaseCash(null)
     setBaseBank(null)
+    setFirstCount(null)
+    setRecounting(false)
     setRestoredAt('')
     router.refresh()
   }
@@ -897,7 +976,13 @@ export default function ShiftClient({
             </div>
           )}
 
-          <div className="bg-gray-50 rounded-lg p-3 space-y-1.5 mb-4 text-sm">
+          {!revealed && (
+            <div className="rounded-lg border-2 border-dashed border-gray-200 p-3 mb-4 text-sm text-gray-500">
+              <p className="font-medium text-gray-700">นับเงินในเก๊ะตามจริงก่อน</p>
+              <p className="text-xs mt-0.5">ยอดที่ระบบคิดไว้และส่วนต่างจะโชว์หลังกด &ldquo;ยืนยันยอดนับ&rdquo; ด้านล่าง</p>
+            </div>
+          )}
+          {revealed && <div className="bg-gray-50 rounded-lg p-3 space-y-1.5 mb-4 text-sm">
             {loadingSummary ? (
               <p className="text-gray-400">กำลังคำนวณ...</p>
             ) : (
@@ -943,13 +1028,13 @@ export default function ShiftClient({
                 </div>
               </>
             )}
-          </div>
+          </div>}
 
           {cashMovementsBox}
 
           <div className="flex items-baseline justify-between gap-3 mb-2">
             <label className="block text-xs font-medium text-gray-600">นับเงินสดจริง (ใส่จำนวนใบ/เหรียญ)</label>
-            {(hasCount || bankChecked) && (
+            {(hasCount || bankChecked) && !revealed && (
               <button type="button" onClick={clearDraft} className="shrink-0 text-xs font-medium text-gray-400 hover:text-red-500">
                 ล้างใบนับ
               </button>
@@ -962,7 +1047,7 @@ export default function ShiftClient({
                 : 'บันทึกร่างไว้ในเครื่องนี้อัตโนมัติ ไปหน้าอื่นแล้วกลับมาไม่ต้องนับใหม่'}
             </p>
           )}
-          {hasMoved && (
+          {hasMoved && revealed && (
             <div className="rounded-lg border-2 border-amber-300 bg-amber-50 p-3 mb-3 text-xs text-amber-900 space-y-1">
               <p className="font-semibold">ยอดในระบบขยับหลังเริ่มนับ</p>
               {Math.abs(movedCash) >= 0.005 && (
@@ -994,13 +1079,14 @@ export default function ShiftClient({
                       <input
                         type="number" min={0} step={1} inputMode="numeric"
                         value={counts[d.value] ?? ''}
+                        disabled={locked}
                         onChange={(e) => {
                           const next = { ...counts, [d.value]: e.target.value }
                           setCounts(next)
                           const empty = Object.values(next).every((v) => v === '')
                           setBaseCash((b) => (empty ? null : b ?? (loadingSummary ? null : expectedCash)))
                         }}
-                        className="w-16 border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        className="w-16 border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
                         placeholder="0"
                       />
                       <span className={`text-sm text-right flex-1 tabular-nums ${qty > 0 ? 'text-gray-900 font-medium' : 'text-gray-300'}`}>
@@ -1017,8 +1103,68 @@ export default function ShiftClient({
             <div className="flex justify-between font-bold text-gray-900">
               <span>รวมนับได้</span><span>฿{money(counted)}</span>
             </div>
-            {hasCount && (
-              channels.swapped > 0 ? (
+          </div>
+
+          {accounts.length > 0 && (
+            <div className="border border-gray-200 rounded-lg p-3 mb-4">
+              <div className="flex items-center justify-between mb-0.5">
+                <p className="text-xs font-medium text-gray-600">เช็คยอดเงินเข้าบัญชี (โอน + QR)</p>
+                {revealed && <p className="text-xs text-gray-500">ในระบบ ฿{money(bankExpected)}</p>}
+              </div>
+              <p className="text-xs text-gray-400 mb-2">
+                เปิดแอปดูยอดที่เข้าจริงในช่วงกะนี้แล้วใส่ตรงนี้ — ไม่ใส่ก็ปิดกะได้ตามปกติ
+                แต่ใส่แล้วระบบจะแยกออกว่า &ldquo;เงินหาย&rdquo; กับ &ldquo;กดช่องทางผิด&rdquo; คนละเรื่องกัน
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5">
+                {accounts.map((a) => (
+                  <div key={a} className="flex items-center gap-2">
+                    <span className="text-sm text-gray-600 flex-1 min-w-0 truncate">{a}</span>
+                    <input
+                      type="number" min={0} step="0.01" inputMode="decimal"
+                      value={transfers[a] ?? ''}
+                      disabled={locked}
+                      onChange={(e) => {
+                        const next = { ...transfers, [a]: e.target.value }
+                        setTransfers(next)
+                        const empty = Object.values(next).every((v) => v.trim() === '')
+                        setBaseBank((b) => (empty ? null : b ?? (loadingSummary ? null : bankExpected)))
+                      }}
+                      className="w-28 border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100 disabled:text-gray-500"
+                      placeholder="0.00"
+                    />
+                  </div>
+                ))}
+              </div>
+              {bankChecked && revealed && (
+                <p className={`text-xs font-medium mt-2 ${bankDiff === 0 ? 'text-green-600' : 'text-amber-600'}`}>
+                  รวมเข้าบัญชีจริง ฿{money(bankActual)}
+                  {bankDiff === 0
+                    ? ' — ตรงกับที่กดในระบบพอดี'
+                    : ` — ${bankDiff > 0 ? 'มากกว่า' : 'น้อยกว่า'}ที่กดในระบบ ฿${money(Math.abs(bankDiff))}`}
+                </p>
+              )}
+            </div>
+          )}
+
+          {!revealed ? (
+            <button
+              type="button"
+              onClick={revealCount}
+              disabled={!hasCount || loadingSummary}
+              className="w-full mb-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-semibold px-4 py-2.5 rounded-lg"
+            >
+              {loadingSummary ? 'กำลังโหลดยอด...' : hasCount ? `ยืนยันยอดนับ ฿${money(counted)}` : 'ยืนยันยอดนับ (ใส่จำนวนก่อน)'}
+            </button>
+          ) : (
+            <div className="rounded-lg border-2 border-gray-200 p-3 mb-4 text-sm space-y-1">
+              <div className="flex justify-between text-gray-600">
+                <span>เงินสดที่ควรมีในลิ้นชัก</span><span className="tabular-nums">฿{money(expectedCash)}</span>
+              </div>
+              <div className="flex justify-between font-medium text-gray-900">
+                <span>นับได้</span><span className="tabular-nums">฿{money(counted)}</span>
+              </div>
+              <div className="[&>p]:text-sm">
+              {channels.swapped > 0 ? (
                 // เงินสดขาดเท่าที่บัญชีเกินพอดี — เงินไม่ได้หาย อย่าขึ้นแดงให้พนักงานตกใจเปล่า ๆ
                 <p className="text-xs font-medium text-green-600">
                   เงินครบ — แค่ลงช่องทางผิด ฿{money(channels.swapped)}
@@ -1036,50 +1182,21 @@ export default function ShiftClient({
                     </span>
                   )}
                 </p>
-              )
-            )}
-          </div>
-
-          {accounts.length > 0 && (
-            <div className="border border-gray-200 rounded-lg p-3 mb-4">
-              <div className="flex items-center justify-between mb-0.5">
-                <p className="text-xs font-medium text-gray-600">เช็คยอดเงินเข้าบัญชี (โอน + QR)</p>
-                <p className="text-xs text-gray-500">ในระบบ ฿{money(bankExpected)}</p>
+              )}
               </div>
-              <p className="text-xs text-gray-400 mb-2">
-                เปิดแอปดูยอดที่เข้าจริงในช่วงกะนี้แล้วใส่ตรงนี้ — ไม่ใส่ก็ปิดกะได้ตามปกติ
-                แต่ใส่แล้วระบบจะแยกออกว่า &ldquo;เงินหาย&rdquo; กับ &ldquo;กดช่องทางผิด&rdquo; คนละเรื่องกัน
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5">
-                {accounts.map((a) => (
-                  <div key={a} className="flex items-center gap-2">
-                    <span className="text-sm text-gray-600 flex-1 min-w-0 truncate">{a}</span>
-                    <input
-                      type="number" min={0} step="0.01" inputMode="decimal"
-                      value={transfers[a] ?? ''}
-                      onChange={(e) => {
-                        const next = { ...transfers, [a]: e.target.value }
-                        setTransfers(next)
-                        const empty = Object.values(next).every((v) => v.trim() === '')
-                        setBaseBank((b) => (empty ? null : b ?? (loadingSummary ? null : bankExpected)))
-                      }}
-                      className="w-28 border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      placeholder="0.00"
-                    />
-                  </div>
-                ))}
-              </div>
-              {bankChecked && (
-                <p className={`text-xs font-medium mt-2 ${bankDiff === 0 ? 'text-green-600' : 'text-amber-600'}`}>
-                  รวมเข้าบัญชีจริง ฿{money(bankActual)}
-                  {bankDiff === 0
-                    ? ' — ตรงกับที่กดในระบบพอดี'
-                    : ` — ${bankDiff > 0 ? 'มากกว่า' : 'น้อยกว่า'}ที่กดในระบบ ฿${money(Math.abs(bankDiff))}`}
+              {recounting ? (
+                <p className="text-xs text-amber-700 pt-1">
+                  กำลังนับซ้ำ — รอบแรกนับได้ ฿{money(firstCount.cash)} — ถ้ายอดเปลี่ยน ระบบจะจดทั้งสองรอบไว้ในหมายเหตุตอนปิดกะ
                 </p>
+              ) : (
+                <button type="button" onClick={startRecount} className="text-xs font-medium text-blue-600 hover:text-blue-700 pt-1">
+                  นับซ้ำอีกรอบ (ได้ครั้งเดียว)
+                </button>
               )}
             </div>
           )}
 
+          {revealed && <>
           <div className="flex items-center justify-between gap-3 mb-1">
             <label className="block text-xs font-medium text-gray-600">เงินทอนที่เหลือไว้ให้พรุ่งนี้ (ยอดรวม)</label>
             {keepEdit != null && (
@@ -1376,6 +1493,7 @@ export default function ShiftClient({
           >
             <Lock size={15} /> {loading ? 'กำลังปิดกะ...' : 'ปิดกะ'}
           </button>
+          </>}
         </div>
       )}
 

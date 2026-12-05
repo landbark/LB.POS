@@ -16,6 +16,22 @@ export interface ShiftDraft {
   baseCash: number | null
   /** ยอดโอน/QR ในระบบตอนเริ่มกรอกยอดบัญชี */
   baseBank: number | null
+  /**
+   * ยอดนับรอบแรกตอนกด "ยืนยันยอดนับ" — null = ยังไม่ยืนยัน หน้าจอยังซ่อนยอดที่ควรมี/ขาดเกิน
+   * ต้องอยู่ในร่างด้วย ไม่งั้นสลับหน้าไปขายแล้วกลับมา จะกลายเป็นยังไม่ยืนยันแล้วกดใหม่ได้เรื่อย ๆ
+   */
+  firstCount?: FirstCount | null
+  /** ใช้สิทธิ์นับซ้ำหลังเห็นส่วนต่างไปแล้ว (ได้ครั้งเดียว) */
+  recounting?: boolean
+}
+
+export interface FirstCount {
+  at: string
+  cash: number
+  /** ขาด(−)/เกิน(+) ตอนยืนยันรอบแรก */
+  cashDiff: number
+  /** ยอดเข้าบัญชีที่กรอกตอนยืนยัน · null = ไม่ได้กรอก */
+  bank: number | null
 }
 
 const filled = (o: Record<string, string>) => Object.values(o).some((v) => v.trim() !== '')
@@ -32,7 +48,7 @@ export function loadShiftDraft(shiftId: string): ShiftDraft | null {
 /** บันทึกร่าง · ไม่มีอะไรกรอกไว้เลย = ลบร่างทิ้ง (ปิดกะแล้วหน้าจอล้างช่องเอง ร่างหายตาม) */
 export function saveShiftDraft(d: Omit<ShiftDraft, 'savedAt'>) {
   try {
-    if (!filled(d.counts) && !filled(d.transfers) && d.keepEdit == null && !d.notes.trim()) {
+    if (!filled(d.counts) && !filled(d.transfers) && d.keepEdit == null && !d.notes.trim() && !d.firstCount) {
       // ลบเฉพาะร่างของกะตัวเอง — อีกแท็บที่ยังค้างกะเก่าต้องไม่ลบร่างของกะใหม่
       if (loadShiftDraft(d.shiftId)) localStorage.removeItem(KEY)
       return
