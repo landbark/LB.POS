@@ -373,7 +373,7 @@ export async function sendStockAlerts(
 export type NotifyEvent =
   | 'new_order' | 'payment_slip' | 'new_appointment' | 'shift_close' | 'shift_open' | 'daily_sales'
   | 'sale' | 'purchase_order' | 'stock_received' | 'receipt_cancelled' | 'product_return'
-  | 'member_link' | 'stock_count_edit'
+  | 'member_link' | 'stock_count_edit' | 'lazada_unbilled'
 
 const EVENT_COLUMN: Record<NotifyEvent, string> = {
   new_order: 'notify_new_order',
@@ -389,6 +389,8 @@ const EVENT_COLUMN: Record<NotifyEvent, string> = {
   product_return: 'notify_product_return',
   member_link: 'notify_member_link',
   stock_count_edit: 'notify_stock_count_edit',
+  // ยังไม่มีคอลัมน์นี้ใน notify_settings — ไม่มีคอลัมน์ = เปิดไว้เสมอ
+  lazada_unbilled: 'notify_lazada_unbilled',
 }
 
 export type RecipientRole = 'owner' | 'staff' | 'vet'
@@ -418,6 +420,8 @@ const EVENT_ROLES: Record<NotifyEvent, readonly RecipientRole[]> = {
   member_link: ['owner', 'staff'],
   // คำขอแก้ผลนับของรอบที่ปรับสต็อกแล้ว — คนที่อนุมัติได้คือเจ้าของร้านคนเดียว
   stock_count_edit: ['owner'],
+  // พนักงานคือคนที่ต้องไปเปิดบิล — ส่งให้เห็นด้วย ไม่ใช่เจ้าของคนเดียว
+  lazada_unbilled: ['owner', 'staff'],
 }
 
 /** role ของผู้รับ — รองรับข้อมูลเก่าที่ยังมีแต่ธง is_owner (ก่อนรัน migration) */

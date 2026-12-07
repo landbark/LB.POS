@@ -233,3 +233,80 @@ export async function updateStock(creds: LazadaCreds, accessToken: string, updat
 
   return { updated: updates.length }
 }
+
+export interface LazadaOrder {
+  order_id: number
+  order_number: number
+  /** รูปแบบ "2026-12-07 10:48:23 +0700" — แปลงด้วย parseLazadaTime */
+  created_at: string
+  statuses: string[]
+  price: string
+}
+
+export interface LazadaOrderItem {
+  order_id: number
+  order_item_id: number
+  sku: string
+  name: string
+  item_price: number
+  paid_price: number
+  status: string
+}
+
+/** หน้าละไม่เกิน 100 ตามที่ Lazada กำหนด */
+const ORDERS_PAGE_SIZE = 100
+
+/**
+ * ดึงออเดอร์ที่สร้างหลังเวลาที่กำหนด (ทุกสถานะ) — วนหน้าให้จนครบ
+ * ต้องการสิทธิ์อ่านออเดอร์ ซึ่งแอปแบบ Seller In-house ได้มาตั้งแต่ตอนร้านกดอนุญาต
+ */
+export async function getOrders(creds: LazadaCreds, accessToken: string, createdAfter: Date) {
+  const orders: LazadaOrder[] = []
+  for (let offset = 0; ; offset += ORDERS_PAGE_SIZE) {
+    const data = await request<{ data?: { orders?: LazadaOrder[]; countTotal?: number } }>(creds, {
+      host: API_HOST,
+      path: '/orders/get',
+      accessToken,
+      method: 'GET',
+      params: {
+        created_after: createdAfter.toISOString(),
+        sort_by: 'created_at',
+        sort_direction: 'ASC',
+        offset: String(offset),
+        limit: String(ORDERS_PAGE_SIZE),
+      },
+    })
+    const page = data.data?.orders ?? []
+    orders.push(...page)
+    if (page.length < ORDERS_PAGE_SIZE) return orders
+  }
+}
+
+/** ขอรายการสินค้าได้ครั้งละไม่เกิน 50 ออเดอร์ */
+const ORDER_ITEMS_BATCH = 50
+
+/**
+ * รายการสินค้าของแต่ละออเดอร์ — Lazada แตกเป็นแถวละ 1 ชิ้นเสมอ (ซื้อ 2 ชิ้น = 2 แถว SKU เดียวกัน)
+ * แต่ละแถวมีสถานะของตัวเอง เพราะยกเลิกได้ทีละชิ้น
+ */
+export async function getOrderItems(creds: LazadaCreds, accessToken: string, orderIds: (number | string)[]) {
+  const items: LazadaOrderItem[] = []
+  for (let i = 0; i < orderIds.length; i += ORDER_ITEMS_BATCH) {
+    const batch = orderIds.slice(i, i + ORDER_ITEMS_BATCH)
+    const data = await request<{ data?: { order_id: number; order_items?: LazadaOrderItem[] }[] }>(creds, {
+      host: API_HOST,
+      path: '/orders/items/get',
+      accessToken,
+      method: 'GET',
+      params: { order_ids: JSON.stringify(batch.map(Number)) },
+    })
+    for (const row of data.data ?? []) items.push(...(row.order_items ?? []))
+  }
+  return items
+}
+
+/** "2026-12-07 10:48:23 +0700" → Date (รูปแบบนี้ไม่ใช่ ISO ส่งให้ new Date ตรง ๆ ไม่ได้ทุกที่) */
+export function parseLazadaTime(value: string) {
+  const m = value.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([+-])(\d{2})(\d{2})$/)
+  return new Date(m ? `${m[1]}T${m[2]}${m[3]}${m[4]}:${m[5]}` : value)
+}

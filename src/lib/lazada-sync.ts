@@ -19,7 +19,7 @@ import { publishableStock, DEFAULT_STOCK_RULE } from '@/lib/stock-publish'
 // รอบถัดไปจึงส่งแต่ตัวที่เปลี่ยน — Lazada จำกัดอัตราเรียก (E0901) ส่งทุกตัวทุกครั้งไม่ไหว
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface LazadaChannel {
+export interface LazadaChannel {
   id: string
   partner_id: string
   partner_key: string
@@ -35,7 +35,7 @@ const REFRESH_WHEN_DAYS_LEFT = 2
 
 export class LazadaNotConnected extends Error {}
 
-async function loadChannel(): Promise<LazadaChannel> {
+export async function loadChannel(): Promise<LazadaChannel> {
   const admin = createAdminClient()
   const { data } = await admin
     .from('marketplace_channels')
@@ -58,7 +58,7 @@ async function loadChannel(): Promise<LazadaChannel> {
   } as LazadaChannel
 }
 
-function creds(ch: LazadaChannel): LazadaCreds {
+export function creds(ch: LazadaChannel): LazadaCreds {
   return { appKey: ch.partner_id, appSecret: ch.partner_key }
 }
 

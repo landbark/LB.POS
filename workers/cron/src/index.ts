@@ -21,6 +21,8 @@ const JOBS: Record<string, string> = {
   '45 0 * * *': '/api/cron/lazada-stock',
   '0 1 * * *': '/api/cron/stock-alerts',
   '30 1 * * *': '/api/cron/expire-points',
+  // 09:00 UTC = 16:00 ไทย — ออเดอร์ Lazada ที่ยังไม่มีบิลใน POS ให้พนักงานทันเปิดบิลก่อนนับส่งเวร 17.00
+  '0 9 * * *': '/api/cron/lazada-orders',
   '0 13 * * *': '/api/cron/daily-summary',
 }
 
