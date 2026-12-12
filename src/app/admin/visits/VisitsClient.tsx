@@ -205,13 +205,14 @@ export default function VisitsClient({
     toast.error('เปิดเวชระเบียนไม่สำเร็จ')
   }
 
-  // หมอเรียกตรวจจากคิว
+  // หมอเรียกตรวจจากคิว — คนกดเริ่มตรวจเป็นผู้ตรวจเสมอ (ใบจากนัดติดชื่อหมอที่ตั้งนัดมา
+  // ถ้าคงชื่อเดิมไว้ หมออีกคนที่มาฉีดแทนจะโดนล็อกดูอย่างเดียว)
   async function startExam(visit: Visit) {
     setBusy(true)
     const supabase = createClient()
     const { error } = await supabase
       .from('visits')
-      .update({ status: 'open', vet_id: visit.vet_id ?? userId })
+      .update({ status: 'open', vet_id: userId })
       .eq('id', visit.id)
     setBusy(false)
     if (error) {

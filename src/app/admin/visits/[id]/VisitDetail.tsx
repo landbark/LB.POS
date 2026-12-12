@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Link from '@/components/ProgressLink'
 import { useProgress } from '@/lib/use-progress'
 import { createClient } from '@/lib/supabase/client'
-import { ArrowLeft, CalendarPlus, Check, Eye, Plus, Printer, Save, Send, Stethoscope, Trash2, X, Tag } from 'lucide-react'
+import { ArrowLeft, CalendarPlus, Check, Eye, Plus, Printer, Save, Send, Stethoscope, Syringe, Trash2, X, Tag, UserCheck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { SPECIES_LABELS, VISIT_STATUS_LABELS, type ClinicDocument, type Diagnosis, type PetVaccination, type Vaccine, type Visit, type VisitAttachment, type VisitItem } from '@/lib/types'
 import { petAge } from '@/lib/pets'
@@ -463,16 +463,33 @@ export default function VisitDetail({
   }
 
   // หมอเรียกตรวจจากคิว (เคสที่แคชเชียร์ลงทะเบียนไว้ให้)
+  // คนกดเริ่มตรวจ = หมอผู้ตรวจเสมอ — ใบที่เช็คอินจากนัดติดชื่อหมอที่ตั้งนัดมา
+  // ถ้าเก็บชื่อเดิมไว้ หมออีกคนที่มาฉีดแทนจะโดนล็อกดูอย่างเดียวทั้งใบ
   async function startExam() {
     const supabase = createClient()
     const { error } = await supabase
       .from('visits')
-      .update({ status: 'open', vet_id: visit.vet_id ?? userId })
+      .update({ status: 'open', vet_id: userId })
       .eq('id', visit.id)
     if (error) {
       toast.error('เริ่มตรวจไม่สำเร็จ')
       return
     }
+    refresh()
+  }
+
+  // รับเคสต่อจากหมอที่เปิดใบไว้ — หมออีกคนมาฉีด/ตรวจแทน
+  async function takeOver() {
+    if (!(await confirmDialog({
+      message: `รับเคสนี้ต่อจาก ${visit.vet?.name ?? 'สัตวแพทย์อีกท่าน'}?\nชื่อผู้ตรวจในเวชระเบียนใบนี้จะเปลี่ยนเป็นคุณ`,
+    })).confirmed) return
+    const supabase = createClient()
+    const { error } = await supabase.from('visits').update({ vet_id: userId }).eq('id', visit.id).eq('status', 'open')
+    if (error) {
+      toast.error('รับเคสไม่สำเร็จ')
+      return
+    }
+    toast.success('รับเคสแล้ว — แก้ไขได้เลย')
     refresh()
   }
 
@@ -921,13 +938,23 @@ export default function VisitDetail({
       {readOnly && (
         <div className="flex items-center gap-2 bg-gray-100 border border-gray-200 rounded-lg px-4 py-2.5 mb-4 text-sm text-gray-600">
           <Eye size={16} className="shrink-0" />
+          <span className="flex-1">
           {examinedByOther
-            ? `${visit.vet?.name ?? 'สัตวแพทย์อีกท่าน'} กำลังตรวจอยู่ — ดูได้อย่างเดียว จนกว่าจะตรวจเสร็จ`
+            ? `${visit.vet?.name ?? 'สัตวแพทย์อีกท่าน'} กำลังตรวจอยู่ — ดูได้อย่างเดียว จนกว่าจะตรวจเสร็จ หรือกดรับเคสต่อ`
             : role === 'cashier'
               ? 'โหมดดูอย่างเดียว — แคชเชียร์ดูเวชระเบียนได้แต่แก้ไขไม่ได้'
               : visit.status === 'cancelled'
                 ? 'เวชระเบียนนี้ถูกยกเลิกแล้ว'
                 : 'ดูได้อย่างเดียว'}
+          </span>
+          {examinedByOther && canExamine(role) && (
+            <button
+              onClick={takeOver}
+              className="shrink-0 flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-3 py-1.5 rounded-lg"
+            >
+              <UserCheck size={15} /> รับเคสต่อ
+            </button>
+          )}
         </div>
       )}
 
@@ -961,6 +988,9 @@ export default function VisitDetail({
         </div>
 
         {pet && <PetAlert pet={pet} className="mt-3" />}
+
+        {/* สรุปวัคซีนไว้บนสุด — หมอที่มาฉีดแทนจะได้เห็นทันทีโดยไม่ต้องเลื่อนหา */}
+        {pet && <VaccineSummary vaccinations={vaccinations} />}
 
         {/* ลงผลตรวจผิดตัว — ย้ายทั้งใบไปอยู่กับสัตว์ตัวที่ถูก (หมอ/แอดมิน) */}
         {canEdit && (
@@ -1147,7 +1177,7 @@ export default function VisitDetail({
 
       {/* วัคซีน — บันทึกระหว่างตรวจได้เลย ผูกกับเวชระเบียนใบนี้ */}
       {pet && (
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4 mb-4">
+        <div id="vaccines" className="scroll-mt-4 bg-white rounded-xl shadow-sm border border-gray-100 p-4 mb-4">
           <VaccineSection
             petId={visit.pet_id}
             species={pet.species}
@@ -1264,6 +1294,57 @@ export default function VisitDetail({
           <button onClick={cancelVisit} className="text-sm text-gray-400 hover:text-red-600">
             ยกเลิกเวชระเบียนใบนี้ (เปิดผิด)
           </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const fmtShortDate = (d: string) =>
+  new Date(`${d}T00:00:00`).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })
+
+/** เข็มล่าสุดของวัคซีนแต่ละชนิด + วันนัดกระตุ้น — กดแล้วเลื่อนลงไปหัวข้อวัคซีนเต็ม */
+function VaccineSummary({ vaccinations }: { vaccinations: PetVaccination[] }) {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' })
+  const latest = new Map<string, PetVaccination>()
+  for (const v of vaccinations) {
+    const cur = latest.get(v.vaccine_name)
+    if (!cur || v.dose_date > cur.dose_date) latest.set(v.vaccine_name, v)
+  }
+  const rows = [...latest.values()].sort((a, b) => b.dose_date.localeCompare(a.dose_date))
+
+  return (
+    <div className="mt-3 border border-gray-200 rounded-lg p-3">
+      <div className="flex items-center justify-between gap-3 mb-1.5">
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-gray-700">
+          <Syringe size={14} /> ประวัติวัคซีน
+          <span className="font-normal text-gray-400">({vaccinations.length} เข็ม)</span>
+        </span>
+        <a href="#vaccines" className="text-xs text-blue-600 hover:underline">
+          {vaccinations.length > 0 ? 'ดูทั้งหมด / บันทึก ↓' : 'บันทึกวัคซีน ↓'}
+        </a>
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-xs text-gray-400">ยังไม่มีประวัติวัคซีน</p>
+      ) : (
+        <div className="divide-y divide-gray-50">
+          {rows.map((v) => {
+            const overdue = !!v.next_due_date && v.next_due_date < today
+            return (
+              <div key={v.id} className="flex items-baseline justify-between gap-3 py-1 text-xs">
+                <span className="text-gray-800 font-medium truncate">{v.vaccine_name}</span>
+                <span className="shrink-0 text-gray-500">
+                  ล่าสุด {fmtShortDate(v.dose_date)}
+                  {v.dose_date === today && <span className="text-emerald-600"> (วันนี้)</span>}
+                  {v.next_due_date && (
+                    <span className={overdue ? 'text-red-600 font-medium' : 'text-gray-400'}>
+                      {' · '}นัดถัดไป {fmtShortDate(v.next_due_date)}{overdue && ' (เลยกำหนด)'}
+                    </span>
+                  )}
+                </span>
+              </div>
+            )
+          })}
         </div>
       )}
     </div>
