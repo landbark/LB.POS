@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { fetchAll } from '@/lib/supabase/fetch-all'
 import Link from 'next/link'
-import { Plus, Boxes } from 'lucide-react'
+import { Plus, Boxes, Stethoscope } from 'lucide-react'
 import ProductsTable from './ProductsTable'
 import BulkImportButton from './BulkImportButton'
 import ShopeeButton from './ShopeeButton'
@@ -17,7 +17,10 @@ const COLUMNS = `
   product_units!product_units_product_id_fkey(id, unit_name, factor, price, barcode, sellable_pos, active)
 `
 
-export default async function ProductsPage() {
+export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ type?: string }> }) {
+  // ?type=service เปิดมาเป็นรายการค่าบริการเลย (ปุ่ม "ค่าบริการ" ด้านบน)
+  const { type } = await searchParams
+  const initialKind = type === 'service' ? 'service' : type === 'goods' ? 'goods' : ''
   const supabase = await createClient()
 
   const [{ data: { user } }, products, { data: categories }, { data: units }, { data: suppliers }] = await Promise.all([
@@ -47,6 +50,13 @@ export default async function ProductsPage() {
       <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <h1 className="text-2xl font-bold text-gray-900">สินค้า</h1>
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/admin/products?type=service"
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap bg-white border border-gray-200 hover:border-gray-300 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg transition-colors"
+          >
+            <Stethoscope size={16} />
+            ค่าบริการ
+          </Link>
           <ShopeeButton products={products as never} rule={shopeeRule} />
           <BulkImportButton
             categories={categories ?? []}
@@ -71,7 +81,8 @@ export default async function ProductsPage() {
         </div>
       </div>
 
-      <ProductsTable products={(products ?? []) as never} />
+      {/* key ตามชนิด — กดปุ่มค่าบริการซ้ำตอนอยู่หน้านี้แล้ว ตัวกรองต้องรีเซ็ตตาม URL */}
+      <ProductsTable key={initialKind} products={(products ?? []) as never} initialKind={initialKind} />
     </div>
   )
 }

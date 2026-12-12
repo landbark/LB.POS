@@ -24,7 +24,9 @@ const PAGE = 50
  * ค้นในเครื่องทั้งหมด ไม่ยิง DB ซ้ำ — ของทั้งร้านโหลดมาอยู่แล้ว (ปุ่ม Shopee ต้องใช้ทุกตัว)
  * พิมพ์ได้หลายคำ ไม่ต้องเรียงให้ตรงกับชื่อ: "royal renal 400" เจอ ROYAL CANIN ... RENAL ... 400 G.
  */
-export default function ProductsTable({ products }: { products: Product[] }) {
+export type ProductKind = '' | 'service' | 'goods'
+
+export default function ProductsTable({ products, initialKind = '' }: { products: Product[]; initialKind?: ProductKind }) {
   const router = useRouter()
   // ติ๊กหลายตัวแล้วตั้งค่าทีเดียว — ร้านมีสินค้าสองพันตัว เข้าไปแก้ทีละตัวไม่ไหว
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -36,6 +38,8 @@ export default function ProductsTable({ products }: { products: Product[] }) {
   const [vatFilter, setVatFilter] = useState<'' | 'yes' | 'no'>('')
   // '' = ทุกตัว, 'yes' = เฉพาะที่ตั้งราคาบูธไว้ (ไว้ไล่ตรวจราคาก่อนออกงาน)
   const [boothFilter, setBoothFilter] = useState<'' | 'yes' | 'no'>('')
+  // ค่าบริการ (is_service) ปนอยู่กับสินค้าเป็นพันตัว — กรองให้เหลือแต่บริการจะได้ไล่ดู/แก้ราคาง่าย
+  const [kindFilter, setKindFilter] = useState<ProductKind>(initialKind)
   const [shown, setShown] = useState(PAGE)
   const [scanning, setScanning] = useState(false)
 
@@ -64,12 +68,16 @@ export default function ProductsTable({ products }: { products: Product[] }) {
       const want = boothFilter === 'yes'
       pool = pool.filter((p) => hasBoothPrice(p) === want)
     }
+    if (kindFilter) {
+      const want = kindFilter === 'service'
+      pool = pool.filter((p) => !!p.is_service === want)
+    }
     if (terms.length === 0) return pool
     return pool.filter((p) => {
       const haystack = haystacks.get(p.id) ?? ''
       return terms.every((t) => haystack.includes(t))
     })
-  }, [products, haystacks, query, hideStopped, vatFilter, boothFilter])
+  }, [products, haystacks, query, hideStopped, vatFilter, boothFilter, kindFilter])
 
   function search(value: string) {
     setQuery(value)
@@ -89,6 +97,7 @@ export default function ProductsTable({ products }: { products: Product[] }) {
     setHideStopped(false)
     setVatFilter('')
     setBoothFilter('')
+    setKindFilter('')
     if (!hit) return { ok: false, message: `ไม่พบสินค้าที่ใช้บาร์โค้ด ${code}` }
     setScanning(false)
     return { ok: true, message: hit.unit ? `${hit.product.name} (${hit.unit.unit_name})` : hit.product.name }
@@ -273,6 +282,15 @@ export default function ProductsTable({ products }: { products: Product[] }) {
             — sm:contents ทำให้ div นี้หายไปบนจอใหญ่ แถวเดิมจึงไม่เปลี่ยน */}
         <div className="flex w-full gap-3 sm:contents">
         <select
+          value={kindFilter}
+          onChange={(e) => { setKindFilter(e.target.value as ProductKind); setShown(PAGE) }}
+          className="min-w-0 flex-1 sm:flex-none sm:shrink-0 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+        >
+          <option value="">ชนิด: ทั้งหมด</option>
+          <option value="service">เฉพาะค่าบริการ</option>
+          <option value="goods">เฉพาะสินค้า/ยา</option>
+        </select>
+        <select
           value={vatFilter}
           onChange={(e) => { setVatFilter(e.target.value as '' | 'yes' | 'no'); setShown(PAGE) }}
           className="min-w-0 flex-1 sm:flex-none sm:shrink-0 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
@@ -304,7 +322,7 @@ export default function ProductsTable({ products }: { products: Product[] }) {
         )}
         <p className="text-sm text-gray-500 shrink-0">
           {/* ตัวกรอง VAT กับ "ซ่อนที่งดจำหน่าย" ก็ต้องนับใหม่ ไม่ใช่โชว์ยอดเต็มค้างไว้จนดูเหมือนกรองไม่ติด */}
-          {query || vatFilter || boothFilter || hideStopped ? (
+          {query || vatFilter || boothFilter || kindFilter || hideStopped ? (
             <>
               พบ <span className="font-semibold text-gray-900">{count(found.length)}</span> จาก{' '}
               {count(products.length)} รายการ
