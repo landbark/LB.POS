@@ -116,6 +116,8 @@ export interface Product {
   indication_en: string | null
   /** ยี่ห้อ — ขึ้นใต้ชื่อยาบนฉลาก */
   brand: string | null
+  /** ยาหยอดตา/หู — NULL = ดูรูปแบบยาจากหน่วยขาย */
+  drug_form?: 'eye' | 'ear' | null
   /** คำค้นสำรองที่ร้านเติมเอง — คั่นด้วยช่องว่าง/จุลภาค ใช้หาสินค้าที่ชื่อไม่ตรงกับที่คนเรียก */
   search_keywords: string | null
   /** น้ำหนักต่อหน่วย (กรัม) — ใช้คิดค่าส่งบนเว็บ */
@@ -519,6 +521,8 @@ export interface VisitItem {
   duration_days: number | null
   /** เวลาที่ให้ยาในแต่ละวัน คั่นด้วยจุลภาค เช่น 'morning,evening' */
   dose_times: string | null
+  /** ยาหยอดตา/หู: ข้างไหน */
+  site?: DropSite | null
   created_at: string
   products?: Product
 }
@@ -558,6 +562,8 @@ export interface Vaccine {
   default_interval_days: number
   created_at: string
 }
+
+export type DropSite = 'left' | 'right' | 'both'
 
 export interface PetVaccination {
   id: string

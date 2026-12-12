@@ -18,7 +18,7 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
       pets(*, customers(id, name, phone)),
       customers(id, name, phone),
       vet:profiles!visits_vet_id_fkey(name),
-      visit_items(*, products(id, name, unit, price, is_service, is_vaccine, booster_type, booster_interval_days, label_name, label_name_en, indication, indication_en, brand, categories(is_vaccine))),
+      visit_items(*, products(id, name, unit, price, is_service, is_vaccine, booster_type, booster_interval_days, label_name, label_name_en, indication, indication_en, brand, drug_form, categories(is_vaccine))),
       visit_diagnoses(id, visit_id, diagnosis_id, created_at, diagnoses(*))
     `)
     .eq('id', id)

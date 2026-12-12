@@ -13,7 +13,7 @@ import { canCancelVisit, isClinicOnly, isVaccine, isVolumeDosed, billedMl } from
 import { computeNextDue } from '@/lib/vaccines'
 import {
   FREQUENCY_OPTIONS, FOOD_OPTIONS, suggestedQuantity, sigText, labelName, labelIndication,
-  TIME_SLOTS, defaultTimes, parseTimes, dosesPerDay, drugForm, type TimeSlot,
+  TIME_SLOTS, defaultTimes, parseTimes, dosesPerDay, drugForm, isExternal, SITE_OPTIONS, type TimeSlot,
 } from '@/lib/sig'
 import DiagnosisSelect from '@/components/DiagnosisSelect'
 import AppointmentSlotPicker from '@/components/AppointmentSlotPicker'
@@ -273,7 +273,7 @@ export default function VisitDetail({
 
   async function updateItem(
     item: VisitItem,
-    patch: Partial<Pick<VisitItem, 'quantity' | 'unit_price' | 'dosage' | 'dose_amount' | 'dose_ml' | 'frequency' | 'frequency_hours' | 'food_timing' | 'duration_days' | 'dose_times'>>
+    patch: Partial<Pick<VisitItem, 'quantity' | 'unit_price' | 'dosage' | 'dose_amount' | 'dose_ml' | 'frequency' | 'frequency_hours' | 'food_timing' | 'duration_days' | 'dose_times' | 'site'>>
   ) {
     const supabase = createClient()
     const { error } = await supabase.from('visit_items').update(patch).eq('id', item.id)
@@ -283,6 +283,9 @@ export default function VisitDetail({
     }
     refresh()
   }
+
+  // รูปแบบยา — ดูจากหน่วยขาย ยกเว้นยาหยอดตา/หูที่ตั้งไว้ที่สินค้า (ขายเป็นขวดเหมือนยาน้ำ)
+  const formOf = (item: VisitItem) => drugForm(item.products?.unit, item.products?.drug_form)
 
   // ครั้งละเท่าไร = จำนวนเต็ม + เศษ (0 ทั้งคู่ = ยังไม่ได้กรอก)
   function setDose(item: VisitItem, whole: number, frac: number) {
@@ -311,12 +314,12 @@ export default function VisitDetail({
   // แก้วิธีใช้แล้วคำนวณจำนวนยาให้ใหม่ในคำสั่งเดียว — หมอแก้จำนวนทับทีหลังได้ (เช่นอยากจ่ายเผื่อ)
   async function updateSig(
     item: VisitItem,
-    patch: Partial<Pick<VisitItem, 'dose_amount' | 'frequency' | 'frequency_hours' | 'food_timing' | 'duration_days'>>
+    patch: Partial<Pick<VisitItem, 'dose_amount' | 'frequency' | 'frequency_hours' | 'food_timing' | 'duration_days' | 'site'>>
   ) {
     const next = { ...item, ...patch }
     // คำนวณจำนวนให้เฉพาะยาเม็ด/แคปซูล — ยาน้ำนับเป็นขวด ยาทานับเป็นหลอด
     // เอา ml ต่อครั้งไปคูณวันแล้วใส่เป็นจำนวนขวดไม่ได้
-    const auto = drugForm(item.products?.unit) === 'solid'
+    const auto = formOf(item) === 'solid'
     const qty = auto
       ? suggestedQuantity(next.dose_amount, next.frequency, next.frequency_hours, next.duration_days)
       : null
@@ -662,8 +665,41 @@ export default function VisitDetail({
               ) : showDosage ? (
                 <td className="py-2">
                   <div className="flex flex-wrap items-center gap-1">
-                    {/* ยาเม็ด: จำนวนเต็ม + เศษ แยกช่อง · ยาน้ำ: ใส่ ml มีทศนิยมได้ · ยาทา: ไม่มีขนาด */}
-                    {drugForm(item.products?.unit) === 'solid' && (
+                    {/* ยาเม็ด: จำนวนเต็ม + เศษ แยกช่อง · ยาน้ำ: ใส่ ml มีทศนิยมได้ · ยาทา: ไม่มีขนาด
+                        ยาหยอดตา/หู: ข้างไหน + ครั้งละกี่หยด */}
+                    {(formOf(item) === 'eye' || formOf(item) === 'ear') && (
+                      <>
+                        <select
+                          value={item.site ?? ''}
+                          disabled={itemsLocked}
+                          onChange={(e) => updateSig(item, { site: (e.target.value || null) as VisitItem['site'] })}
+                          className={sigInput}
+                          title={formOf(item) === 'eye' ? 'หยอดตาข้างไหน' : 'หยอดหูข้างไหน'}
+                        >
+                          <option value="">{formOf(item) === 'eye' ? 'ตาข้างไหน…' : 'หูข้างไหน…'}</option>
+                          {SITE_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>{formOf(item) === 'eye' ? o.eye : o.ear}</option>
+                          ))}
+                        </select>
+                        <span className="text-xs text-gray-400">ครั้งละ</span>
+                        <input
+                          key={`drops-${item.id}-${item.dose_amount ?? ''}`}
+                          type="number" min={1} step={1}
+                          defaultValue={item.dose_amount ?? ''}
+                          disabled={itemsLocked}
+                          onBlur={(e) => {
+                            const v = e.target.value === '' ? null : Math.max(0, parseInt(e.target.value, 10) || 0)
+                            if (v === (item.dose_amount ?? null)) return
+                            updateSig(item, { dose_amount: v && v > 0 ? v : null })
+                          }}
+                          placeholder="0"
+                          className={`${sigInput} w-14 text-right`}
+                          title="กี่หยดต่อครั้ง"
+                        />
+                        <span className="text-xs text-gray-400">หยด</span>
+                      </>
+                    )}
+                    {formOf(item) === 'solid' && (
                       <>
                         <span className="text-xs text-gray-400">ครั้งละ</span>
                         <input
@@ -694,7 +730,7 @@ export default function VisitDetail({
                         <span className="text-xs text-gray-400">{item.products?.unit ?? ''}</span>
                       </>
                     )}
-                    {drugForm(item.products?.unit) === 'liquid' && (
+                    {formOf(item) === 'liquid' && (
                       <>
                         <span className="text-xs text-gray-400">ครั้งละ</span>
                         <input
@@ -745,7 +781,7 @@ export default function VisitDetail({
                       value={item.food_timing ?? ''}
                       disabled={itemsLocked}
                       onChange={(e) => updateSig(item, { food_timing: (e.target.value || null) as VisitItem['food_timing'] })}
-                      className={`${sigInput} ${drugForm(item.products?.unit) === 'topical' ? 'hidden' : ''}`}
+                      className={`${sigInput} ${isExternal(formOf(item)) ? 'hidden' : ''}`}
                       title="ก่อน/หลัง/พร้อมอาหาร"
                     >
                       <option value="">อาหาร…</option>
@@ -803,7 +839,7 @@ export default function VisitDetail({
                   />
 
                   {/* ข้อความที่จะไปขึ้นบนฉลากจริง — หมอเห็นเลยว่าเจ้าของจะอ่านว่าอะไร */}
-                  {(item.dose_amount != null || drugForm(item.products?.unit) === 'topical') && item.frequency && (
+                  {(item.dose_amount != null || isExternal(formOf(item))) && item.frequency && (
                     <div className="mt-1 text-xs text-emerald-700">
                       <p>
                         ฉลาก: <b>{item.products ? labelName(item.products) : ''}</b>
@@ -817,6 +853,8 @@ export default function VisitDetail({
                           duration_days: item.duration_days,
                           dose_times: item.dose_times,
                           unit: item.products?.unit ?? '',
+                          drug_form: item.products?.drug_form,
+                          site: item.site,
                           note: item.dosage,
                         })}
                       </p>

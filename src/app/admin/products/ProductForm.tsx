@@ -48,6 +48,7 @@ export default function ProductForm({ categories, units, suppliers, product }: P
     indication: product?.indication ?? '',
     indication_en: product?.indication_en ?? '',
     brand: product?.brand ?? '',
+    drug_form: product?.drug_form ?? '',
     search_keywords: product?.search_keywords ?? '',
   })
 
@@ -175,6 +176,7 @@ export default function ProductForm({ categories, units, suppliers, product }: P
       indication: form.indication.trim() || null,
       indication_en: form.indication_en.trim() || null,
       brand: form.brand.trim() || null,
+      drug_form: form.drug_form || null,
       search_keywords: form.search_keywords.trim() || null,
     }
 
@@ -545,6 +547,20 @@ export default function ProductForm({ categories, units, suppliers, product }: P
                 placeholder="เช่น Bayer"
               />
               <p className="text-xs text-gray-400 mt-1">ขึ้นใต้ชื่อยาบนฉลาก ใช้ช่องเดียวทั้งฉลากไทยและอังกฤษ</p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">วิธีใช้ยา</label>
+              <select
+                value={form.drug_form}
+                onChange={(e) => set('drug_form', e.target.value)}
+                className={inputClass}
+              >
+                <option value="">ตามหน่วยขาย (เม็ด / ยาน้ำ ml / ยาทา / ยาฉีด)</option>
+                <option value="eye">ยาหยอดตา — กี่หยด + ตาข้างไหน</option>
+                <option value="ear">ยาหยอดหู — กี่หยด + หูข้างไหน</option>
+              </select>
+              <p className="text-xs text-gray-400 mt-1">ยาหยอดขายเป็นขวด ระบบจะนึกว่าเป็นยาน้ำ (ครั้งละกี่ ml) ถ้าไม่ตั้งตรงนี้</p>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

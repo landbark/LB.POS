@@ -1,4 +1,4 @@
-import type { Frequency, FoodTiming } from '@/lib/types'
+import type { DropSite, Frequency, FoodTiming } from '@/lib/types'
 
 // ── ตัวเลือกให้หมอกรอก (ใช้ศัพท์แพทย์) ──────────────────────────────────────
 export const FREQUENCY_OPTIONS: { value: Frequency; label: string; perDay: number | null }[] = [
@@ -16,10 +16,12 @@ export const FREQUENCY_OPTIONS: { value: Frequency; label: string; perDay: numbe
  *   ขวด     = ยาน้ำ (จ่ายเป็นขวด แต่ขนาดใช้บอกเป็น ml เช่น ครั้งละ 2.5 ml)
  *   หลอด    = ยาทา (ไม่มีขนาดต่อครั้ง บอกแค่วันละกี่ครั้ง)
  *   ที่เหลือ = เม็ด/แคปซูล/ซอง (นับเป็นเม็ด มีเศษได้)
+ * ยาหยอดตา/หู ขายเป็นขวดเหมือนยาน้ำ แยกจากหน่วยไม่ได้ — ตั้งที่สินค้า (products.drug_form) แทน
  */
-export type DrugForm = 'solid' | 'liquid' | 'topical' | 'injection'
+export type DrugForm = 'solid' | 'liquid' | 'topical' | 'injection' | 'eye' | 'ear'
 
-export function drugForm(unit: string | null | undefined): DrugForm {
+export function drugForm(unit: string | null | undefined, override?: string | null): DrugForm {
+  if (override === 'eye' || override === 'ear') return override
   const u = (unit ?? '').trim().toLowerCase()
   if (/^(ml|cc|มล)\.?$/.test(u)) return 'injection'
   if (/^(ขวด|bottle|ออนซ์|oz\.?)$/.test(u)) return 'liquid'
@@ -92,6 +94,17 @@ export function suggestedQuantity(
   return Math.ceil(dose * perDay * days - 1e-9)
 }
 
+/** ยาที่ไม่มีเรื่องก่อน/หลังอาหาร */
+export function isExternal(form: DrugForm): boolean {
+  return form === 'topical' || form === 'eye' || form === 'ear'
+}
+
+export const SITE_OPTIONS: { value: DropSite; eye: string; ear: string; eyeEn: string; earEn: string }[] = [
+  { value: 'right', eye: 'ตาขวา', ear: 'หูขวา', eyeEn: 'the right eye', earEn: 'the right ear' },
+  { value: 'left', eye: 'ตาซ้าย', ear: 'หูซ้าย', eyeEn: 'the left eye', earEn: 'the left ear' },
+  { value: 'both', eye: 'ตาทั้งสองข้าง', ear: 'หูทั้งสองข้าง', eyeEn: 'both eyes', earEn: 'both ears' },
+]
+
 // ── แปลงเป็นข้อความบนฉลาก ──────────────────────────────────────────────────
 const FRACTIONS: { value: number; th: string; glyph: string; en: string }[] = [
   { value: 0.25, th: 'เศษหนึ่งส่วนสี่', glyph: '¼', en: '1/4' },
@@ -143,6 +156,7 @@ function amountText(dose: number, unit: string, lang: 'th' | 'en'): string {
 function timesText(frequency: Frequency, slots: TimeSlot[], lang: 'th' | 'en', form: DrugForm): string | null {
   if (frequency === 'prn') {
     if (form === 'topical') return lang === 'th' ? 'ทาเมื่อมีอาการ' : 'Apply as needed'
+    if (form === 'eye' || form === 'ear') return lang === 'th' ? 'เมื่อมีอาการ' : 'as needed'
     return lang === 'th' ? 'กินเมื่อมีอาการ' : 'as needed'
   }
   const perDay = dosesPerDay(frequency, null)
@@ -171,6 +185,10 @@ export interface SigInput {
   dose_times?: string | null
   /** หน่วยของสินค้า เช่น เม็ด / ซอง / ml. */
   unit: string
+  /** products.drug_form — ยาหยอดตา/หู */
+  drug_form?: string | null
+  /** ยาหยอดตา/หู: ข้างไหน */
+  site?: DropSite | null
   /** หมอพิมพ์เพิ่มเอง — ต่อท้ายข้อความที่ระบบสร้าง */
   note?: string | null
 }
@@ -181,11 +199,24 @@ export interface SigInput {
  */
 export function sigText(sig: SigInput, lang: 'th' | 'en' = 'th'): string {
   const parts: string[] = []
-  const form = drugForm(sig.unit)
+  const form = drugForm(sig.unit, sig.drug_form)
   const unit = lang === 'en' ? '' : sig.unit
 
+  // ยาหยอด: "หยอดตาขวา ครั้งละ 1 หยด วันละ 3 ครั้ง (เช้า-กลางวัน-เย็น) ติดต่อกัน 7 วัน"
+  if (form === 'eye' || form === 'ear') {
+    const site = SITE_OPTIONS.find((s) => s.value === sig.site)
+    const drops = sig.dose_amount ? +sig.dose_amount.toFixed(0) : null
+    if (lang === 'th') {
+      parts.push(`หยอด${site ? site[form] : form === 'eye' ? 'ตา' : 'หู'}`)
+      if (drops) parts.push(`ครั้งละ ${drops} หยด`)
+    } else {
+      const where = site ? (form === 'eye' ? site.eyeEn : site.earEn) : form === 'eye' ? 'the eye' : 'the ear'
+      parts.push(drops ? `Instill ${drops} drop${drops > 1 ? 's' : ''} in ${where}` : `Instill in ${where}`)
+    }
+  }
+
   // ยาทาไม่มีขนาดต่อครั้ง — บีบหลอดเท่าไรไม่มีใครตวง บอกแค่วันละกี่ครั้งก็พอ
-  if (form !== 'topical' && sig.dose_amount) {
+  if (!isExternal(form) && sig.dose_amount) {
     if (form === 'liquid') {
       // ยาน้ำ: ขายเป็นขวด แต่ขนาดที่ป้อนบอกเป็น ml เสมอ
       const ml = +sig.dose_amount.toFixed(2)
@@ -207,7 +238,7 @@ export function sigText(sig: SigInput, lang: 'th' | 'en' = 'th'): string {
       : t)
   }
 
-  if (sig.food_timing) parts.push((lang === 'th' ? FOOD_TH : FOOD_EN)[sig.food_timing])
+  if (sig.food_timing && !isExternal(form)) parts.push((lang === 'th' ? FOOD_TH : FOOD_EN)[sig.food_timing])
 
   if (sig.duration_days) {
     parts.push(lang === 'th'

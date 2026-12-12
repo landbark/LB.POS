@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { sigText, labelName, labelIndication, isInjectionUnit } from '@/lib/sig'
 import { isVaccine } from '@/lib/clinic'
-import type { Frequency, FoodTiming } from '@/lib/types'
+import type { DropSite, Frequency, FoodTiming } from '@/lib/types'
 
 interface Item {
   id: string
@@ -15,6 +15,7 @@ interface Item {
   food_timing: FoodTiming | null
   duration_days: number | null
   dose_times: string | null
+  site?: DropSite | null
   products: {
     name: string
     unit: string
@@ -26,6 +27,7 @@ interface Item {
     indication: string | null
     indication_en: string | null
     brand: string | null
+    drug_form?: string | null
   } | null
 }
 
@@ -162,6 +164,8 @@ export default function LabelView({ visit, store }: { visit: Visit; store: Store
             duration_days: item.duration_days,
             dose_times: item.dose_times,
             unit: item.products?.unit ?? '',
+            drug_form: item.products?.drug_form,
+            site: item.site,
             note: item.dosage,
           }, lang)
           const indication = item.products ? labelIndication(item.products, lang) : null
