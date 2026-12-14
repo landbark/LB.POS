@@ -107,7 +107,9 @@ export default function PaymentModal({
   // แต้มที่ยังเอาไปลดเงินได้ = แต้มทั้งหมด − แต้มที่จ่ายไปกับของแลกในบิลนี้แล้ว
   const pointsAvailable = customer ? Math.max(0, customer.points - rewardPoints) : 0
   const maxRedeemablePoints = customer && pointsConfig
-    ? Math.min(pointsAvailable, Math.floor(afterManualDiscount / pointsConfig.redeem_value) * pointsConfig.redeem_points)
+    // เพดาน = แต้มที่พอดียอดบิล คิดทีละแต้ม — ห้ามปัดยอดเป็นขั้น redeem_value ก่อน
+    // ไม่งั้นบิลต่ำกว่า ฿50 ใช้แต้มไม่ได้เลย และบิล ฿99 ใช้ได้แค่ ฿50 (1e-9 กัน float ปัดตก)
+    ? Math.min(pointsAvailable, Math.floor((afterManualDiscount * pointsConfig.redeem_points) / pointsConfig.redeem_value + 1e-9))
     : 0
   const pointsDiscount = pointsConfig && usePoints > 0
     ? (usePoints / pointsConfig.redeem_points) * pointsConfig.redeem_value
