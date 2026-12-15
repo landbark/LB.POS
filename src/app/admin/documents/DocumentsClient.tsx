@@ -736,6 +736,7 @@ export default function DocumentsClient({
           total={cancelling.total}
           paymentMethod={cancelling.payment_method}
           splitPayment={isSplitPayment(cancelling)}
+          salesChannel={cancelling.sales_channel}
           hasCustomer={!!cancelling.customer_id}
           currentUserId={currentUserId}
           onClose={() => setCancelling(null)}

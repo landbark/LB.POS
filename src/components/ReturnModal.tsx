@@ -7,7 +7,8 @@ import { X, Search, Plus, Minus, Trash2, RotateCcw, Printer, CheckCircle2, Alert
 import { createClient } from '@/lib/supabase/client'
 import { POS_PRODUCT_SELECT } from '@/lib/clinicQueue'
 import { PAYMENT_LABEL } from '@/lib/payments'
-import { REFUND_OPTIONS, isRefundMismatch, refundMismatchWarning, suggestedRefundMethod } from '@/lib/refunds'
+import { kickDrawer } from '@/lib/cashDrawer'
+import { REFUND_OPTIONS, isCashOut, isRefundMismatch, refundMismatchWarning, suggestedRefundMethod } from '@/lib/refunds'
 import { isClinicOnly } from '@/lib/clinic'
 import {
   createReturn,
@@ -243,6 +244,11 @@ export default function ReturnModal({ currentUserId, initialBillId, onClose, onD
       toast.error(error ?? 'บันทึกไม่สำเร็จ', { duration: 10000 })
       return
     }
+
+    // เงินสดออกจากเก๊ะ (คืนลูกค้า) หรือเข้าเก๊ะ (เก็บส่วนต่างตอนเปลี่ยนของ) → ลิ้นชักเด้ง
+    const cashOut = result.refundAmount > 0 && isCashOut(refundMethod)
+    const cashIn = result.extraPaid > 0 && method === 'cash'
+    if (cashOut || cashIn) kickDrawer()
 
     // แจ้งเตือน Telegram + กระดิ่งในระบบ — งานเสริม ล้มเหลวไม่ให้กระทบใบคืนที่บันทึกแล้ว
     fetch('/api/notify/return', {

@@ -1,0 +1,161 @@
+# LANDBARK cash drawer helper (Windows, PowerShell 5.1)
+#
+# Served as .txt so it arrives as plain text; install.txt saves it as
+# %LOCALAPPDATA%\LandbarkDrawer\drawer.ps1 on the counter PC.
+#
+# The POS runs in Chrome, which can only send print jobs, not a bare "open the
+# drawer" command. This script listens on this PC only (localhost) and passes
+# the ESC/POS drawer pulse to the receipt printer through its normal Windows
+# driver, so no paper comes out and receipts keep printing as before.
+#
+# Keep this file ASCII: PowerShell 5.1 misreads UTF-8 files without a BOM.
+
+param(
+  [switch]$Kick   # open the drawer once and exit (used by the installer)
+)
+
+$ErrorActionPreference = 'Stop'
+$Port = 17817
+# Only the POS may open the drawer. Any website open in the browser can send
+# requests to localhost, so the Origin header is checked on every request.
+$AllowedOrigins = @('https://pos.landbark.app')
+$Dir = Join-Path $env:LOCALAPPDATA 'LandbarkDrawer'
+$ConfigPath = Join-Path $Dir 'config.json'
+$LogPath = Join-Path $Dir 'drawer.log'
+
+function Write-Log([string]$Text) {
+  try {
+    if ((Test-Path $LogPath) -and ((Get-Item $LogPath).Length -gt 200KB)) { Remove-Item $LogPath }
+    Add-Content -Path $LogPath -Value ('{0} {1}' -f (Get-Date -Format 's'), $Text)
+  } catch { }
+}
+
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+public static class LandbarkRawPrinter {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  private class DOCINFO {
+    public string pDocName;
+    public string pOutputFile;
+    public string pDataType;
+  }
+
+  [DllImport("winspool.drv", EntryPoint = "OpenPrinterW", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern bool OpenPrinter(string name, out IntPtr handle, IntPtr defaults);
+  [DllImport("winspool.drv", SetLastError = true)]
+  private static extern bool ClosePrinter(IntPtr handle);
+  [DllImport("winspool.drv", EntryPoint = "StartDocPrinterW", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern int StartDocPrinter(IntPtr handle, int level, [In] DOCINFO info);
+  [DllImport("winspool.drv", SetLastError = true)]
+  private static extern bool EndDocPrinter(IntPtr handle);
+  [DllImport("winspool.drv", SetLastError = true)]
+  private static extern bool StartPagePrinter(IntPtr handle);
+  [DllImport("winspool.drv", SetLastError = true)]
+  private static extern bool EndPagePrinter(IntPtr handle);
+  [DllImport("winspool.drv", SetLastError = true)]
+  private static extern bool WritePrinter(IntPtr handle, byte[] bytes, int count, out int written);
+
+  public static void Send(string printer, byte[] bytes) {
+    IntPtr handle;
+    if (!OpenPrinter(printer, out handle, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    try {
+      DOCINFO info = new DOCINFO();
+      info.pDocName = "Open cash drawer";
+      info.pDataType = "RAW";
+      if (StartDocPrinter(handle, 1, info) == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+      try {
+        if (!StartPagePrinter(handle)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        int written;
+        if (!WritePrinter(handle, bytes, bytes.Length, out written)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        EndPagePrinter(handle);
+      } finally { EndDocPrinter(handle); }
+    } finally { ClosePrinter(handle); }
+  }
+}
+'@
+
+function Open-Drawer {
+  # Read every time, so running the installer again takes effect at once
+  $config = Get-Content $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  # ESC p m t1 t2 : m = 0 is drawer pin 2, m = 1 is pin 5. Pulse 50 ms on, 500 ms off.
+  [byte[]]$pulse = @(0x1B, 0x70, ([int]$config.pin), 0x19, 0xFA)
+  [LandbarkRawPrinter]::Send([string]$config.printer, $pulse)
+}
+
+if ($Kick) {
+  Open-Drawer
+  exit 0
+}
+
+# One copy only: signing in twice must not start a second listener
+$created = $false
+$mutex = New-Object System.Threading.Mutex($true, 'Local\LandbarkDrawer', [ref]$created)
+if (-not $created) { exit 0 }
+
+$listener = New-Object System.Net.HttpListener
+# "localhost" needs no administrator rights and is not reachable from the network
+$listener.Prefixes.Add("http://localhost:$Port/")
+try {
+  $listener.Start()
+} catch {
+  Write-Log "cannot listen on port ${Port}: $($_.Exception.Message)"
+  exit 1
+}
+Write-Log 'started'
+
+while ($listener.IsListening) {
+  try {
+    $context = $listener.GetContext()
+  } catch {
+    Write-Log "listener stopped: $($_.Exception.Message)"
+    break
+  }
+  $request = $context.Request
+  $response = $context.Response
+  try {
+    $origin = $request.Headers['Origin']
+    $status = 200
+    $body = '{"ok":true}'
+
+    if ($AllowedOrigins -cnotcontains $origin) {
+      $status = 403
+      $body = '{"ok":false,"error":"origin not allowed"}'
+    } else {
+      $response.Headers.Add('Access-Control-Allow-Origin', $origin)
+      $response.Headers.Add('Vary', 'Origin')
+      if ($request.HttpMethod -eq 'OPTIONS') {
+        $response.Headers.Add('Access-Control-Allow-Methods', 'POST')
+        $response.Headers.Add('Access-Control-Allow-Private-Network', 'true')
+        $status = 204
+        $body = ''
+      } elseif ($request.HttpMethod -eq 'POST' -and $request.Url.AbsolutePath -eq '/open') {
+        try {
+          Open-Drawer
+        } catch {
+          Write-Log "open failed: $($_.Exception.Message)"
+          $status = 500
+          $body = '{"ok":false,"error":"printer"}'
+        }
+      } else {
+        $status = 404
+        $body = '{"ok":false,"error":"not found"}'
+      }
+    }
+
+    $response.StatusCode = $status
+    if ($body) {
+      $bytes = [System.Text.Encoding]::ASCII.GetBytes($body)
+      $response.ContentType = 'application/json'
+      $response.ContentLength64 = $bytes.Length
+      $response.OutputStream.Write($bytes, 0, $bytes.Length)
+    }
+  } catch {
+    # A browser that hangs up halfway must not take the helper down
+    Write-Log "request failed: $($_.Exception.Message)"
+  } finally {
+    try { $response.Close() } catch { }
+  }
+}

@@ -1,0 +1,95 @@
+# LANDBARK cash drawer helper - installer (Windows, PowerShell 5.1)
+#
+# Run on the counter PC, in a normal (not administrator) PowerShell window:
+#   irm https://pos.landbark.app/drawer/install.txt | iex
+#
+# Safe to run again: it replaces the old copy and asks for the printer again.
+# Keep this file ASCII: Thai text is garbled in a default PowerShell window.
+
+& {
+  $ErrorActionPreference = 'Stop'
+  $Source = 'https://pos.landbark.app/drawer/drawer.txt'
+  $Dir = Join-Path $env:LOCALAPPDATA 'LandbarkDrawer'
+  $HelperPath = Join-Path $Dir 'drawer.ps1'
+  $ConfigPath = Join-Path $Dir 'config.json'
+  $PowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+
+  function Save-Config([string]$Printer, [int]$Pin) {
+    $json = @{ printer = $Printer; pin = $Pin } | ConvertTo-Json
+    Set-Content -Path $ConfigPath -Value $json -Encoding UTF8
+  }
+
+  function Test-Kick {
+    & $PowerShell -NoProfile -ExecutionPolicy Bypass -File $HelperPath -Kick | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Could not send the command to the printer.' }
+    return ((Read-Host 'Did the drawer open? (y/n)') -match '^\s*y')
+  }
+
+  Write-Host ''
+  Write-Host '=== LANDBARK cash drawer setup ===' -ForegroundColor Cyan
+
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  Invoke-WebRequest -UseBasicParsing -Uri $Source -OutFile $HelperPath
+
+  # 1) Which printer is the drawer plugged into?
+  $printers = @(Get-CimInstance Win32_Printer | Sort-Object Name)
+  if ($printers.Count -eq 0) { throw 'No printer found on this PC.' }
+  $guess = $printers | Where-Object { $_.Name -match '80\s*mm|POS-?80' } | Select-Object -First 1
+  if (-not $guess) { $guess = $printers | Where-Object { $_.Default } | Select-Object -First 1 }
+  if (-not $guess) { $guess = $printers[0] }
+
+  Write-Host ''
+  for ($i = 0; $i -lt $printers.Count; $i++) {
+    $mark = if ($printers[$i].Name -eq $guess.Name) { '  <-- receipt printer?' } else { '' }
+    Write-Host ('  {0}) {1}{2}' -f ($i + 1), $printers[$i].Name, $mark)
+  }
+  $answer = Read-Host "Press Enter to use [$($guess.Name)], or type another number"
+  $printer = $guess.Name
+  if ($answer.Trim()) {
+    $n = 0
+    if (-not [int]::TryParse($answer.Trim(), [ref]$n) -or $n -lt 1 -or $n -gt $printers.Count) {
+      throw "No printer number '$answer'. Run the command again."
+    }
+    $printer = $printers[$n - 1].Name
+  }
+
+  # 2) Most drawers are wired to pin 2; a few use pin 5
+  Write-Host ''
+  Write-Host 'Opening the drawer...'
+  Save-Config $printer 0
+  if (-not (Test-Kick)) {
+    Write-Host 'Trying the other wiring...'
+    Save-Config $printer 1
+    if (-not (Test-Kick)) {
+      Save-Config $printer 0
+      Write-Host ''
+      Write-Host 'The drawer did not open. Nothing was turned on.' -ForegroundColor Yellow
+      Write-Host 'Check: printer is on, drawer cable is in the printer, drawer is not key-locked.'
+      Write-Host 'Then run the same command again.'
+      return
+    }
+  }
+
+  # 3) Start with Windows, and start now
+  $shortcutPath = Join-Path ([Environment]::GetFolderPath('Startup')) 'LANDBARK cash drawer.lnk'
+  $arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$HelperPath`""
+  $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+  $shortcut.TargetPath = $PowerShell
+  $shortcut.Arguments = $arguments
+  $shortcut.WorkingDirectory = $Dir
+  $shortcut.WindowStyle = 7
+  $shortcut.Save()
+
+  # Replace a copy that is already running from an earlier install
+  Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($HelperPath) } |
+    ForEach-Object {
+      Stop-Process -Id $_.ProcessId -Force
+      Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+    }
+  Start-Process -FilePath $PowerShell -ArgumentList $arguments -WindowStyle Hidden
+
+  Write-Host ''
+  Write-Host 'Done. Go back to the POS and press the test button.' -ForegroundColor Green
+}

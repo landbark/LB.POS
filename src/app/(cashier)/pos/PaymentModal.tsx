@@ -12,6 +12,7 @@ import { baseQty } from '@/lib/productUnits'
 import { SALES_CHANNELS, isPlatformChannel } from '@/lib/salesChannel'
 import { POS_DISPLAY_CHANNEL, type PosDisplayMessage } from '@/lib/posDisplay'
 import { useReceiptPrint } from '@/lib/use-receipt-print'
+import { kickDrawer } from '@/lib/cashDrawer'
 import { isVatApplicable } from '@/lib/vat'
 import { confirmDialog } from '@/lib/confirm'
 import { BACKDATE_MAX_DAYS, fallsBeforeShift, fmtThai, inputBounds, toInputValue, validateBackdate } from '@/lib/backdate'
@@ -376,6 +377,10 @@ export default function PaymentModal({
       setLoading(false)
       return
     }
+
+    // รับเงินสดหน้าร้าน → ลิ้นชักเด้งทันทีที่มีบิล ไม่ต้องรอตัดสต็อก/แต้มด้านล่าง และไม่เกี่ยวกับพิมพ์ใบเสร็จ
+    // บูธถือเงินทอนแยกจากเก๊ะร้าน ส่วนบิลย้อนหลังเงินเข้าเก๊ะไปตั้งแต่ตอนขายแล้ว — ไม่เด้งทั้งคู่
+    if (channel === 'store' && !soldAt && cashIn && cashIn > 0) kickDrawer()
 
     // บันทึกว่าเงินเข้าช่องทางไหนบ้าง — เฉพาะบิลที่แยกจ่าย บิลจ่ายทางเดียวไม่ต้องมีแถวเลย
     if (splitting) {

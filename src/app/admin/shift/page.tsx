@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import CashDrawerCard from '@/components/CashDrawerCard'
 import ShiftClient from './ShiftClient'
 
 export default async function ShiftPage() {
@@ -56,16 +57,19 @@ export default async function ShiftPage() {
   const history = historyRes.error ? (await historyQuery('')).data : historyRes.data
 
   return (
-    <ShiftClient
-      openShift={(openShift as never) ?? null}
-      history={(history as never[]) ?? []}
-      currentUserId={user?.id ?? ''}
-      currentUserName={profile?.name ?? ''}
-      canEditClosed={profile?.role === 'admin'}
-      floatTarget={store?.float_target != null ? Number(store.float_target) : null}
-      floatKeep={(store?.float_keep as number[] | null) ?? null}
-      transferAccounts={store?.transfer_accounts ?? null}
-      storeName={store?.name ?? ''}
-    />
+    <>
+      <ShiftClient
+        openShift={(openShift as never) ?? null}
+        history={(history as never[]) ?? []}
+        currentUserId={user?.id ?? ''}
+        currentUserName={profile?.name ?? ''}
+        canEditClosed={profile?.role === 'admin'}
+        floatTarget={store?.float_target != null ? Number(store.float_target) : null}
+        floatKeep={(store?.float_keep as number[] | null) ?? null}
+        transferAccounts={store?.transfer_accounts ?? null}
+        storeName={store?.name ?? ''}
+      />
+      <CashDrawerCard />
+    </>
   )
 }

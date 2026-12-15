@@ -4,9 +4,10 @@ import { useState } from 'react'
 import { X, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { cancelReceipt } from '@/lib/cancelReceipt'
+import { kickDrawer } from '@/lib/cashDrawer'
 import { PAYMENT_BADGE, PAYMENT_LABEL } from '@/lib/payments'
-import { REFUND_OPTIONS, isRefundMismatch, refundMismatchWarning, suggestedRefundMethod } from '@/lib/refunds'
-import type { PaymentMethod, RefundMethod } from '@/lib/types'
+import { REFUND_OPTIONS, isCashOut, isRefundMismatch, refundMismatchWarning, suggestedRefundMethod } from '@/lib/refunds'
+import type { PaymentMethod, RefundMethod, SalesChannel } from '@/lib/types'
 
 interface Props {
   transactionId: string
@@ -16,6 +17,8 @@ interface Props {
   paymentMethod: PaymentMethod
   /** บิลแยกจ่ายหลายทาง — เดาช่องทางคืนให้ไม่ได้ ต้องเลือกเอง */
   splitPayment?: boolean
+  /** ขายช่องทางไหน — คืนเงินสดจากเก๊ะร้านเฉพาะบิลหน้าร้าน (กติกาเดียวกับสรุปกะ) */
+  salesChannel: SalesChannel
   hasCustomer: boolean
   currentUserId: string
   onClose: () => void
@@ -30,6 +33,7 @@ export default function CancelReceiptModal({
   total,
   paymentMethod,
   splitPayment = false,
+  salesChannel,
   hasCustomer,
   currentUserId,
   onClose,
@@ -60,6 +64,7 @@ export default function CancelReceiptModal({
       toast.error(error)
       return
     }
+    if (salesChannel === 'store' && isCashOut(refundMethod) && total > 0) kickDrawer()
     toast.success('ยกเลิกใบเสร็จแล้ว')
     onCancelled()
   }
