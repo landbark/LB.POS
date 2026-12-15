@@ -2,6 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getOrders, getOrderItems, parseLazadaTime, type LazadaOrderItem } from '@/lib/lazada'
 import { loadChannel, ensureFreshToken, creds } from '@/lib/lazada-sync'
 import { notifyEvent } from '@/lib/notify'
+import { PLATFORM_CHANNELS } from '@/lib/salesChannel'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ตามหาออเดอร์ Lazada ที่ยังไม่ได้เปิดบิลใน POS
@@ -95,12 +96,14 @@ export async function findUnbilledLazadaOrders(): Promise<UnbilledResult> {
     liveByOrder.set(key, [...(liveByOrder.get(key) ?? []), it])
   }
 
-  // บิลช่องทาง Lazada ที่ยังไม่ยกเลิก — ย้อนเผื่อไปอีกวันกันออเดอร์ที่ขอบช่วงเวลา
+  // บิลออนไลน์ทุกแพลตฟอร์มที่ยังไม่ยกเลิก — ย้อนเผื่อไปอีกวันกันออเดอร์ที่ขอบช่วงเวลา
+  // ดึง Shopee/TikTok มาด้วยเพราะพนักงานเคยคีย์ออเดอร์ Lazada รวมไปในบิล Shopee (10 ธ.ค. 2026: DNK013)
+  // สต็อคถูกตัดไปแล้ว ถ้าบิลนั้นใส่เลขออเดอร์ Lazada ไว้ก็ถือว่าเปิดบิลแล้ว
   const admin = createAdminClient()
   const { data: bills, error } = await admin
     .from('transactions')
-    .select('id, created_at, external_order_no, status, transaction_items(base_quantity, quantity, products(sku))')
-    .eq('sales_channel', 'lazada')
+    .select('id, created_at, external_order_no, sales_channel, status, transaction_items(base_quantity, quantity, products(sku))')
+    .in('sales_channel', PLATFORM_CHANNELS)
     .neq('status', 'cancelled')
     .gte('created_at', new Date(since.getTime() - 86_400_000).toISOString())
   if (error) throw new Error(`อ่านบิล Lazada ไม่สำเร็จ: ${error.message}`)
@@ -109,6 +112,7 @@ export async function findUnbilledLazadaOrders(): Promise<UnbilledResult> {
     id: string
     created_at: string
     external_order_no: string | null
+    sales_channel: string
     transaction_items: { base_quantity: number | null; quantity: number; products: { sku: string | null } | null }[]
   }
   const billRows = (bills ?? []) as unknown as BillRow[]
@@ -117,8 +121,9 @@ export async function findUnbilledLazadaOrders(): Promise<UnbilledResult> {
   const billedNos = new Set(billRows.map((b) => digits(b.external_order_no)).filter(Boolean))
 
   // บิลที่ไม่ได้ใส่เลขออเดอร์ (หรือพิมพ์ผิดจนไม่ตรงออเดอร์ไหน) — ใช้จับคู่ด้วย SKU แทน
+  // เฉพาะบิลช่องทาง Lazada — ของตัวเดียวกันขายบน Shopee ทุกวัน ถ้าเดาจาก SKU ข้ามช่องทางจะเงียบทั้งที่ลืมเปิดบิลจริง
   const spare = billRows
-    .filter((b) => !orderNos.has(digits(b.external_order_no)))
+    .filter((b) => b.sales_channel === 'lazada' && !orderNos.has(digits(b.external_order_no)))
     .map((b) => ({
       time: new Date(b.created_at).getTime(),
       skus: countSkus(
