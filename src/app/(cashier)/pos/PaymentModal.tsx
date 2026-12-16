@@ -200,6 +200,14 @@ export default function PaymentModal({
       : method === 'cash' && cashReceived && change >= 0
         ? change
         : null
+  // ตัวเลขเงินทอนบนหน้าชำระสำเร็จ — ไม่มีเศษสตางค์ก็ตัด .00 ทิ้ง ตัวจะได้ใหญ่สุดและอ่านไม่พลาด
+  const changeRounded = Math.round((changeDue ?? 0) * 100) / 100
+  const changeText = changeRounded > 0
+    ? `฿${changeRounded.toLocaleString('th-TH', {
+        minimumFractionDigits: Number.isInteger(changeRounded) ? 0 : 2,
+        maximumFractionDigits: 2,
+      })}`
+    : null
 
   // ยา/ค่ารักษา/ค่าบริการไม่สะสมแต้ม (แต่ใช้แต้มมาหักได้ตามปกติ) — ดู src/lib/points.ts
   const earnedPoints = !platform ? earnedPointsFor(cart, finalTotal, pointsConfig) : 0
@@ -516,11 +524,16 @@ export default function PaymentModal({
         <div className="bg-white rounded-2xl w-full max-w-sm shadow-2xl p-6 text-center">
           <CheckCircle2 size={48} className="mx-auto text-green-500 mb-3" />
           <h2 className="text-lg font-bold text-gray-900 mb-1">{platform ? 'บันทึกออเดอร์แล้ว' : 'ชำระเงินสำเร็จ'}</h2>
-          <p className="text-2xl font-bold text-gray-900 mb-1">฿{finalTotal.toFixed(2)}</p>
-          {method === 'cash' && change > 0 && (
-            <p className="text-sm text-blue-600 mb-4">เงินทอน ฿{change.toFixed(2)}</p>
+          <p className="text-2xl font-bold text-gray-900 mb-4">฿{finalTotal.toFixed(2)}</p>
+          {/* ลิ้นชักเด้งตอนหน้านี้ขึ้น — ตัวเลขที่ต้องหยิบคืนลูกค้าต้องเด่นที่สุดบนจอ อ่านออกจากระยะยืน */}
+          {changeText && (
+            <div className="mb-4 rounded-2xl bg-blue-600 px-3 py-4 text-white">
+              <p className="text-xl font-bold">เงินทอน</p>
+              <p className={`font-extrabold leading-tight tabular-nums ${changeText.length > 7 ? 'text-5xl' : 'text-7xl'}`}>
+                {changeText}
+              </p>
+            </div>
           )}
-          {!(method === 'cash' && change > 0) && <div className="mb-4" />}
 
           <div className="space-y-2">
             <button

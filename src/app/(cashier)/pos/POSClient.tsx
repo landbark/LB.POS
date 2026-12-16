@@ -149,8 +149,8 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
   const [showOpenShift, setShowOpenShift] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const [showScanner, setShowScanner] = useState(false)
-  // บรรทัดที่เพิ่งยิงเข้ามา — ไฮไลต์ในรายการใต้กล้องให้เห็นว่าเลขไหนเพิ่งขยับ
-  const [lastScanKey, setLastScanKey] = useState<string | null>(null)
+  // บรรทัดที่เพิ่งกด/ยิงเข้ามา — ไฮไลต์ทั้งในตะกร้าและในรายการใต้กล้อง ให้เห็นว่าเลขไหนเพิ่งขยับ
+  const [lastAddedKey, setLastAddedKey] = useState<string | null>(null)
   // ปุ่มกล้องโชว์เฉพาะมือถือ/แท็บเล็ตที่เปิดกล้องได้
   const canScan = useSyncExternalStore(neverChanges, canScanOnThisDevice, noCameraOnServer)
 
@@ -395,6 +395,22 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
   /** แก้ตะกร้าต้องผ่านทางนี้เสมอ — คิดโปรใหม่ทั้งใบ ไม่ใช่แค่บรรทัดที่เพิ่งแก้ */
   const commitCart = (items: CartItem[]) => setCart(withPromotions(items))
 
+  // ของเยอะเกินแผงแล้วบรรทัดที่เพิ่งกดจะตกขอบ มองไม่เห็นว่ากดไปกี่ชิ้น — เลื่อนตามให้ทุกครั้งที่หยิบของเข้า
+  // ทำเฉพาะตอนหยิบเข้า: กด +/- หรือแก้ราคาในตะกร้า คนกำลังมองบรรทัดนั้นอยู่แล้ว ห้ามเลื่อนหนี
+  const lastAddedRow = useRef<HTMLDivElement>(null)
+  const scrollPending = useRef(false)
+  function markAdded(key: string) {
+    setLastAddedKey(key)
+    scrollPending.current = true
+  }
+  useEffect(() => {
+    const row = lastAddedRow.current
+    // มือถือแผงตะกร้าซ่อนอยู่ตอนกดของ — ค้างไว้ก่อน แล้วค่อยเลื่อนตอนเปิดแผง (cartOpen)
+    if (!scrollPending.current || !row || row.offsetParent === null) return
+    scrollPending.current = false
+    row.scrollIntoView({ block: 'nearest' })
+  }, [cart, cartOpen])
+
   // ส่วนลดที่แคชเชียร์ใส่เอง + ยอดของบรรทัด — คิดใหม่จาก mode/value ทุกครั้ง
   // (ถ้าเก็บแต่ยอดบาทไว้ พอแก้จำนวนแล้ว % จะค้างอยู่ที่จำนวนเดิม)
   // โปรโมชั่นไม่คิดที่นี่ ปล่อยให้ commitCart คิดทั้งตะกร้าทีหลัง
@@ -451,6 +467,7 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
         },
       ])
     }
+    markAdded(lineKey({ product, unit }))
     // กดการ์ดสินค้าแล้ว focus จะไปติดอยู่ที่ปุ่ม — ดึงกลับช่องค้นหาให้ยิงตัวต่อไปได้เลย
     focusSearch()
   }
@@ -552,6 +569,7 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
         },
       ])
     }
+    markAdded(lineKey({ product, unit: null, reward_points: reward.points_cost }))
     toast.success(`แลก ${product.name} — ${reward.points_cost} แต้ม`)
   }
 
@@ -811,7 +829,6 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
     const found = findExact(code)
     if (!found) return { ok: false, message: `ไม่พบสินค้าที่ใช้บาร์โค้ด ${code}` }
     addToCart(found.product, found.unit)
-    setLastScanKey(lineKey({ product: found.product, unit: found.unit }))
     return {
       ok: true,
       message: `+ ${found.product.name}${found.unit ? ` (1 ${found.unit.unit_name})` : ''}`,
@@ -1453,7 +1470,11 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
           ) : (
             <div className="divide-y divide-gray-50">
               {cart.map((item, i) => (
-                <div key={lineKey(item)} className="px-3 py-2.5">
+                <div
+                  key={lineKey(item)}
+                  ref={lineKey(item) === lastAddedKey ? lastAddedRow : undefined}
+                  className={`px-3 py-2.5 ${lineKey(item) === lastAddedKey ? 'bg-blue-50' : ''}`}
+                >
                   <div className="flex justify-between items-start gap-2">
                     <p className="text-base font-medium text-gray-900 flex-1">
                       {item.product.name}
@@ -1766,7 +1787,7 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
               empty="ยังไม่ได้ยิงอะไร — ที่ยิงเข้าตะกร้าจะมาโชว์ที่นี่ แก้จำนวนได้เลย"
               onSetQty={setScanQty}
               onRemove={removeScanLine}
-              activeKey={lastScanKey}
+              activeKey={lastAddedKey}
             />
           }
         />
