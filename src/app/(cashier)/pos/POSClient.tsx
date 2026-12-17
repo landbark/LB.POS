@@ -1473,7 +1473,7 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
                 <div
                   key={lineKey(item)}
                   ref={lineKey(item) === lastAddedKey ? lastAddedRow : undefined}
-                  className={`px-3 py-2.5 ${lineKey(item) === lastAddedKey ? 'bg-blue-50' : ''}`}
+                  className={`px-3 py-2.5 ${lineKey(item) === lastAddedKey ? 'bg-[#FDF6EE]' : ''}`}
                 >
                   <div className="flex justify-between items-start gap-2">
                     <p className="text-base font-medium text-gray-900 flex-1">

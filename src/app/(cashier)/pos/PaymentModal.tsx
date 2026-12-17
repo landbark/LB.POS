@@ -527,7 +527,7 @@ export default function PaymentModal({
           <p className="text-2xl font-bold text-gray-900 mb-4">฿{finalTotal.toFixed(2)}</p>
           {/* ลิ้นชักเด้งตอนหน้านี้ขึ้น — ตัวเลขที่ต้องหยิบคืนลูกค้าต้องเด่นที่สุดบนจอ อ่านออกจากระยะยืน */}
           {changeText && (
-            <div className="mb-4 rounded-2xl bg-blue-600 px-3 py-4 text-white">
+            <div className="mb-4 rounded-2xl bg-[#C4865A] px-3 py-4 text-white shadow-inner">
               <p className="text-xl font-bold">เงินทอน</p>
               <p className={`font-extrabold leading-tight tabular-nums ${changeText.length > 7 ? 'text-5xl' : 'text-7xl'}`}>
                 {changeText}
@@ -1091,12 +1091,12 @@ export default function PaymentModal({
         <div className="shrink-0 p-3 border-t border-gray-100 bg-white">
           {changeDue !== null && (
             <div className={`flex items-center justify-between rounded-xl px-4 py-2 mb-2 ${
-              changeDue > 0 ? 'bg-blue-50 border-2 border-blue-200' : 'bg-gray-50 border-2 border-gray-100'
+              changeDue > 0 ? 'bg-[#FDF6EE] border-2 border-[#E8C9AE]' : 'bg-gray-50 border-2 border-gray-100'
             }`}>
-              <span className={`text-base font-semibold ${changeDue > 0 ? 'text-blue-900' : 'text-gray-500'}`}>
+              <span className={`text-base font-semibold ${changeDue > 0 ? 'text-[#7A4E2D]' : 'text-gray-500'}`}>
                 เงินทอน
               </span>
-              <span className={`text-2xl font-extrabold tabular-nums ${changeDue > 0 ? 'text-blue-600' : 'text-gray-400'}`}>
+              <span className={`text-2xl font-extrabold tabular-nums ${changeDue > 0 ? 'text-[#7A4E2D]' : 'text-gray-400'}`}>
                 ฿{changeDue.toFixed(2)}
               </span>
             </div>
