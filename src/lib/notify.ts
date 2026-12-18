@@ -373,7 +373,7 @@ export async function sendStockAlerts(
 export type NotifyEvent =
   | 'new_order' | 'payment_slip' | 'new_appointment' | 'shift_close' | 'shift_open' | 'daily_sales'
   | 'sale' | 'purchase_order' | 'stock_received' | 'receipt_cancelled' | 'product_return'
-  | 'member_link' | 'stock_count_edit' | 'lazada_unbilled'
+  | 'member_link' | 'stock_count_edit' | 'lazada_unbilled' | 'leave_request'
 
 const EVENT_COLUMN: Record<NotifyEvent, string> = {
   new_order: 'notify_new_order',
@@ -391,6 +391,8 @@ const EVENT_COLUMN: Record<NotifyEvent, string> = {
   stock_count_edit: 'notify_stock_count_edit',
   // ยังไม่มีคอลัมน์นี้ใน notify_settings — ไม่มีคอลัมน์ = เปิดไว้เสมอ
   lazada_unbilled: 'notify_lazada_unbilled',
+  // ไม่มีคอลัมน์ใน notify_settings = เปิดไว้เสมอ
+  leave_request: 'notify_leave_request',
 }
 
 export type RecipientRole = 'owner' | 'staff' | 'vet'
@@ -422,6 +424,8 @@ const EVENT_ROLES: Record<NotifyEvent, readonly RecipientRole[]> = {
   stock_count_edit: ['owner'],
   // พนักงานคือคนที่ต้องไปเปิดบิล — ส่งให้เห็นด้วย ไม่ใช่เจ้าของคนเดียว
   lazada_unbilled: ['owner', 'staff'],
+  // คนอนุมัติวันลาคือเจ้าของร้าน
+  leave_request: ['owner'],
 }
 
 /** role ของผู้รับ — รองรับข้อมูลเก่าที่ยังมีแต่ธง is_owner (ก่อนรัน migration) */

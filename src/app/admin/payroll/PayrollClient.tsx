@@ -14,7 +14,7 @@ import MonthCard, { type BoothDay } from './MonthCard'
 import EmployeesTab from './EmployeesTab'
 import AdvancesTab from './AdvancesTab'
 import LeaveTab from './LeaveTab'
-import { leaveNote, type LeaveRecord, type LeaveType } from '@/lib/leave'
+import { leaveNote, type LeaveRecord, type LeaveRequest, type LeaveType } from '@/lib/leave'
 
 type Item = PayrollItem & { updated_at: string }
 type Tab = 'payroll' | 'leave' | 'advances' | 'employees'
@@ -27,7 +27,7 @@ function nextPeriod(period: string) {
 }
 
 export default function PayrollClient({
-  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords, boothTrips,
+  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords, leaveRequests, boothTrips, initialTab,
 }: {
   employees: Employee[]
   months: PayrollMonth[]
@@ -36,10 +36,12 @@ export default function PayrollClient({
   leaveReady: boolean
   leaveTypes: LeaveType[]
   leaveRecords: LeaveRecord[]
+  leaveRequests: LeaveRequest[]
+  initialTab?: 'leave'
   boothTrips: { name: string | null; location: string | null; trip_date: string }[]
 }) {
   const router = useRouter()
-  const [tab, setTab] = useState<Tab>('payroll')
+  const [tab, setTab] = useState<Tab>(initialTab ?? 'payroll')
   const thisYear = Number(thaiToday().slice(0, 4))
   const [year, setYear] = useState(() => (months[0] ? Number(months[0].period.slice(0, 4)) : thisYear))
   const [creating, setCreating] = useState(false)
@@ -131,7 +133,7 @@ export default function PayrollClient({
     router.refresh()
   }
 
-  const tabBtn = (t: Tab, label: string, Icon: typeof Wallet) => (
+  const tabBtn = (t: Tab, label: string, Icon: typeof Wallet, badge = 0) => (
     <button
       onClick={() => setTab(t)}
       className={`flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
@@ -139,6 +141,9 @@ export default function PayrollClient({
       }`}
     >
       <Icon size={15} /> {label}
+      {badge > 0 && (
+        <span className="ml-0.5 min-w-5 h-5 px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center">{badge}</span>
+      )}
     </button>
   )
 
@@ -146,7 +151,7 @@ export default function PayrollClient({
     <div>
       <div className="flex flex-wrap gap-1 mb-5 bg-white border border-gray-100 rounded-xl p-1 w-fit shadow-sm">
         {tabBtn('payroll', 'เงินเดือน', Wallet)}
-        {tabBtn('leave', 'วันลา', CalendarOff)}
+        {tabBtn('leave', 'วันลา', CalendarOff, leaveRequests.length)}
         {tabBtn('advances', 'เบิกล่วงหน้า', HandCoins)}
         {tabBtn('employees', 'พนักงาน', Users)}
       </div>
@@ -155,7 +160,7 @@ export default function PayrollClient({
 
       {tab === 'leave' && (
         leaveReady ? (
-          <LeaveTab employees={employees} types={leaveTypes} records={leaveRecords} months={months} items={items} />
+          <LeaveTab employees={employees} types={leaveTypes} records={leaveRecords} requests={leaveRequests} months={months} items={items} />
         ) : (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             ยังไม่ได้รัน <code>supabase-migration-payroll-leave.sql</code> ใน Supabase SQL Editor

@@ -1,10 +1,11 @@
 import { createClient } from '@/lib/supabase/server'
 import PayrollClient from './PayrollClient'
 import type { Employee, PayrollItem, PayrollMonth, SalaryAdvance } from '@/lib/payroll'
-import type { LeaveRecord, LeaveType } from '@/lib/leave'
+import type { LeaveRequest, LeaveType } from '@/lib/leave'
 
 // เจ้าของร้านเท่านั้น — proxy.ts กันหน้า และ RLS ของทั้ง 4 ตารางเป็น is_admin() อีกชั้น
-export default async function PayrollPage() {
+export default async function PayrollPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  const { tab } = await searchParams
   const supabase = await createClient()
 
   // ข้อมูลน้อย (ไม่กี่คน × 12 เดือนต่อปี) ดึงมาทั้งหมดแล้วกรองปีฝั่งหน้าจอ
@@ -40,7 +41,10 @@ export default async function PayrollPage() {
           // วันลาเป็น migration แยก (supabase-migration-payroll-leave.sql) — ยังไม่รันก็ใช้หน้าเงินเดือนได้
           leaveReady={!leaveTypes.error && !leaveRecords.error}
           leaveTypes={(leaveTypes.data ?? []) as LeaveType[]}
-          leaveRecords={(leaveRecords.data ?? []) as LeaveRecord[]}
+          // นับเป็นวันลาเฉพาะที่อนุมัติแล้ว (ก่อนรัน migration คำขอลา ไม่มี status = ของเจ้าของบันทึกเองทั้งหมด)
+          leaveRecords={((leaveRecords.data ?? []) as LeaveRequest[]).filter((r) => (r.status ?? 'approved') === 'approved')}
+          leaveRequests={((leaveRecords.data ?? []) as LeaveRequest[]).filter((r) => r.status === 'pending')}
+          initialTab={tab === 'leave' ? 'leave' : undefined}
           boothTrips={(booths.data ?? []) as { name: string | null; location: string | null; trip_date: string }[]}
         />
       )}

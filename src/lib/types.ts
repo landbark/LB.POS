@@ -1131,6 +1131,7 @@ export type AppNotificationKind =
   | 'new_appointment'
   | 'member_link'
   | 'stock_count_edit'
+  | 'leave_request'
 
 export interface AppNotification {
   id: string

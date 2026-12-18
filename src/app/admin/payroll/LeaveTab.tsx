@@ -3,12 +3,12 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
-import { Check, Plus, Trash2, X, Edit } from 'lucide-react'
+import { Check, Plus, Trash2, X, Edit, Inbox } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { confirmDialog } from '@/lib/confirm'
 import { thaiToday } from '@/lib/thaiDate'
 import { periodLabel, type Employee, type PayrollItem, type PayrollMonth } from '@/lib/payroll'
-import { lastDay, leaveYear, shortDate, usedByType, type LeaveRecord, type LeaveType } from '@/lib/leave'
+import { lastDay, leaveYear, shortDate, usedByType, type LeaveRecord, type LeaveRequest, type LeaveType } from '@/lib/leave'
 import { syncDraftItem } from './sync'
 
 const inputClass =
@@ -18,11 +18,12 @@ const daysBetween = (a: string, b: string) =>
   Math.round((new Date(b + 'T00:00:00Z').getTime() - new Date(a + 'T00:00:00Z').getTime()) / 86400_000)
 
 export default function LeaveTab({
-  employees, types, records, months, items,
+  employees, types, records, requests, months, items,
 }: {
   employees: Employee[]
   types: LeaveType[]
   records: LeaveRecord[]
+  requests: LeaveRequest[]
   months: PayrollMonth[]
   items: PayrollItem[]
 }) {
@@ -104,6 +105,48 @@ export default function LeaveTab({
     router.refresh()
   }
 
+  async function approve(r: LeaveRequest) {
+    const supabase = createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    const { error } = await supabase
+      .from('leave_records')
+      .update({ status: 'approved', reviewed_by: user?.id ?? null, reviewed_at: new Date().toISOString() })
+      .eq('id', r.id)
+      .eq('status', 'pending')
+    if (error) { toast.error('อนุมัติไม่สำเร็จ: ' + error.message); return }
+    // นับเข้าช่องวันลาของเงินเดือนเดือนนั้น (ถ้าทำไว้แล้วและยังไม่จ่าย)
+    await syncPayroll(r.employee_id, r.leave_date, [r, ...records])
+    toast.success(`อนุมัติ ${empName(r.employee_id)} ${typeName(r.leave_type_id)} แล้ว`)
+    router.refresh()
+  }
+
+  async function reject(r: LeaveRequest) {
+    const { confirmed, value } = await confirmDialog({
+      title: 'ไม่อนุมัติคำขอลา',
+      message: `${empName(r.employee_id)} ${typeName(r.leave_type_id)} ${shortDate(r.leave_date)} ${Number(r.days)} วัน`,
+      confirmLabel: 'ไม่อนุมัติ',
+      tone: 'danger',
+      reasonLabel: 'เหตุผล (พนักงานเห็น)',
+      reasonPlaceholder: 'เช่น วันนั้นคนไม่พอ ขอเลื่อนเป็นวันอื่น',
+    })
+    if (!confirmed) return
+    const supabase = createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    const { error } = await supabase
+      .from('leave_records')
+      .update({
+        status: 'rejected',
+        review_note: value.trim() || null,
+        reviewed_by: user?.id ?? null,
+        reviewed_at: new Date().toISOString(),
+      })
+      .eq('id', r.id)
+      .eq('status', 'pending')
+    if (error) { toast.error('ไม่สำเร็จ: ' + error.message); return }
+    toast.success('ไม่อนุมัติแล้ว')
+    router.refresh()
+  }
+
   // บันทึกล่าสุด จัดกลุ่มตามเดือน
   const groups = new Map<string, LeaveRecord[]>()
   for (const r of records) {
@@ -113,6 +156,55 @@ export default function LeaveTab({
 
   return (
     <div className="space-y-5">
+      {/* คำขอลาจากพนักงาน รออนุมัติ */}
+      {requests.length > 0 && (
+        <div className="bg-white rounded-xl border-2 border-amber-200 shadow-sm">
+          <p className="flex items-center gap-1.5 px-4 py-3 border-b border-amber-100 text-sm font-semibold text-amber-800">
+            <Inbox size={15} /> คำขอลารออนุมัติ ({requests.length})
+          </p>
+          <div className="divide-y divide-gray-50">
+            {[...requests].sort((a, b) => a.leave_date.localeCompare(b.leave_date)).map((r) => {
+              const emp = employees.find((e) => e.id === r.employee_id)
+              const type = types.find((t) => t.id === r.leave_type_id)
+              const range = leaveYear(emp?.start_date ?? null, r.leave_date)
+              const used = usedByType(records, r.employee_id, range).get(r.leave_type_id) ?? 0
+              const quota = Number(type?.days_per_year ?? 0)
+              const over = used + Number(r.days) > quota
+              return (
+                <div key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm">
+                  <div className="min-w-0">
+                    <p className="font-medium text-gray-900">
+                      {empName(r.employee_id)} · {typeName(r.leave_type_id)} {Number(r.days)} วัน
+                      <span className="font-normal text-gray-500"> · {shortDate(r.leave_date)}</span>
+                    </p>
+                    <p className="text-xs text-gray-500">
+                      {r.note && <>เหตุผล: {r.note} · </>}
+                      <span className={over ? 'text-red-600 font-medium' : ''}>
+                        ใช้ไปแล้ว {used}/{quota} วัน{over ? ` — อนุมัติแล้วจะเกิน ${used + Number(r.days) - quota} วัน` : ''}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="ml-auto flex gap-2">
+                    <button
+                      onClick={() => reject(r)}
+                      className="border border-gray-300 text-gray-600 hover:text-red-600 hover:border-red-300 text-sm px-3 py-1.5 rounded-lg"
+                    >
+                      ไม่อนุมัติ
+                    </button>
+                    <button
+                      onClick={() => approve(r)}
+                      className="flex items-center gap-1 bg-green-600 hover:bg-green-700 text-white text-sm font-medium px-3 py-1.5 rounded-lg"
+                    >
+                      <Check size={14} /> อนุมัติ
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {/* สิทธิ์คงเหลือของรอบปัจจุบัน */}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-x-auto">
         <table className="w-full text-sm whitespace-nowrap">
@@ -201,6 +293,7 @@ export default function LeaveTab({
           </div>
         )}
         <p className="text-[11px] text-gray-400 mt-2">
+          เจ้าของบันทึกตรงนี้ = อนุมัติเลย · พนักงานขอลาเองได้ที่เมนู &quot;ขอลา&quot; ·
           ลาครึ่งวันใส่ 0.5 · ตอนทำเงินเดือน ระบบรวมวันลาของเดือนนั้นใส่ช่อง &quot;ลาเดือนนี้&quot; และเขียนวันที่ลาในหมายเหตุให้
         </p>
       </div>

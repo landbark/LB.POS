@@ -18,6 +18,12 @@ export interface LeaveRecord {
   created_at: string
 }
 
+/** แถวของ leave_records ที่มีสถานะ — pending = พนักงานขอมา รอเจ้าของ */
+export interface LeaveRequest extends LeaveRecord {
+  status?: 'pending' | 'approved' | 'rejected'
+  created_by?: string | null
+}
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 /** วันครบรอบในปี y — เริ่มงาน 29 ก.พ. ปีที่ไม่มี 29 ใช้ 28 ก.พ. */
