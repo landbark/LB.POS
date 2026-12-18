@@ -7,7 +7,8 @@ import { Plus, Trash2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { confirmDialog } from '@/lib/confirm'
 import { thaiToday } from '@/lib/thaiDate'
-import { baht, monthRange, periodLabel, type Employee, type PayrollItem, type PayrollMonth, type SalaryAdvance } from '@/lib/payroll'
+import { syncDraftItem } from './sync'
+import { baht, periodLabel, type Employee, type PayrollItem, type PayrollMonth, type SalaryAdvance } from '@/lib/payroll'
 
 const inputClass =
   'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#C4865A]/40'
@@ -33,29 +34,12 @@ export default function AdvancesTab({
     return e?.nickname || e?.full_name || '—'
   }
 
-  /**
-   * เงินเดือนของเดือนนั้นทำไว้แล้วและยังไม่จ่าย → อัปเดตช่อง "เบิกล่วงหน้า" ให้ตรงกับที่บันทึก
-   * (จ่ายไปแล้วไม่แตะ — ตัวเลขที่จ่ายจริงต้องคงเดิม)
-   */
-  async function syncPayroll(employeeId: string, advanceDate: string, list: SalaryAdvance[]) {
-    const period = advanceDate.slice(0, 7) + '-01'
-    const month = months.find((m) => m.period === period)
-    if (!month) return
-    const item = items.find((it) => it.month_id === month.id && it.employee_id === employeeId)
-    if (!item) return
-    if (month.status === 'paid') {
-      toast(`เงินเดือน ${periodLabel(period)} จ่ายไปแล้ว — ยอดเบิกในเงินเดือนไม่เปลี่ยน`, { icon: 'ℹ️' })
-      return
-    }
-    const { start, end } = monthRange(period)
-    const total = list
-      .filter((a) => a.employee_id === employeeId && a.advance_date >= start && a.advance_date < end)
-      .reduce((s, a) => s + Number(a.amount), 0)
-    await createClient()
-      .from('payroll_items')
-      .update({ advance: total, updated_at: new Date().toISOString() })
-      .eq('id', item.id)
-  }
+  const syncPayroll = (employeeId: string, date: string, list: SalaryAdvance[]) =>
+    syncDraftItem({
+      months, items, employeeId, date, records: list,
+      dateOf: (a) => a.advance_date, valueOf: (a) => Number(a.amount),
+      field: 'advance', what: 'ยอดเบิก',
+    })
 
   async function add() {
     const amt = parseFloat(amount)

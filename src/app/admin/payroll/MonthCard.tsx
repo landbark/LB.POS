@@ -10,6 +10,7 @@ import {
   baht, defaultItem, grossOf, holidayRate, monthRange, netOf, payout, periodLabel, socialSecurityOf,
   type Employee, type PayrollItem, type PayrollItemFields, type PayrollMonth, type SalaryAdvance,
 } from '@/lib/payroll'
+import { lastDay, leaveNote, leaveYear, shortDate, usedByType, type LeaveRecord, type LeaveType } from '@/lib/leave'
 
 const NUM_KEYS = [
   'base_salary', 'diligence', 'ot_hours', 'ot_pay', 'holiday_days', 'holiday_pay',
@@ -37,15 +38,15 @@ const toFields = (d: Draft): PayrollItemFields => ({
 })
 
 export default function MonthCard({
-  month, items, allItems, allMonths, employees, empById, advances, open, onToggle,
+  month, items, employees, empById, advances, leaveTypes, leaveRecords, open, onToggle,
 }: {
   month: PayrollMonth
   items: PayrollItem[]
-  allItems: PayrollItem[]
-  allMonths: PayrollMonth[]
   employees: Employee[]
   empById: Map<string, Employee>
   advances: SalaryAdvance[]
+  leaveTypes: LeaveType[]
+  leaveRecords: LeaveRecord[]
   open: boolean
   onToggle: () => void
 }) {
@@ -59,7 +60,6 @@ export default function MonthCard({
   const [addEmp, setAddEmp] = useState('')
 
   const { start, end } = monthRange(month.period)
-  const year = month.period.slice(0, 4)
 
   // ยอดเบิกที่บันทึกไว้ในเดือนนี้ ต่อคน
   const loggedAdvance = useMemo(() => {
@@ -72,17 +72,22 @@ export default function MonthCard({
     return map
   }, [advances, start, end])
 
-  // วันลาสะสมตั้งแต่ ม.ค. ถึงเดือนก่อนหน้า (เดือนนี้ใช้ค่าที่กำลังกรอก)
-  const leaveBefore = useMemo(() => {
-    const earlier = new Set(
-      allMonths.filter((m) => m.period.slice(0, 4) === year && m.period < month.period).map((m) => m.id)
-    )
-    const map = new Map<string, number>()
-    for (const it of allItems) {
-      if (earlier.has(it.month_id)) map.set(it.employee_id, (map.get(it.employee_id) ?? 0) + Number(it.leave_days))
+  // วันลาที่บันทึกไว้ในเดือนนี้ ต่อคน
+  const monthLeaves = (employeeId: string) =>
+    leaveRecords.filter((r) => r.employee_id === employeeId && r.leave_date >= start && r.leave_date < end)
+  const loggedLeave = (employeeId: string) => monthLeaves(employeeId).reduce((s, r) => s + Number(r.days), 0)
+
+  // สิทธิ์วันลาของรอบที่วันสุดท้ายของเดือนนี้ตกอยู่ (รอบนับจากวันเริ่มงาน)
+  function leaveBalance(emp: Employee) {
+    const range = leaveYear(emp.start_date, lastDay(end))
+    const used = usedByType(leaveRecords, emp.id, range)
+    return {
+      range,
+      list: leaveTypes
+        .filter((t) => t.active || used.has(t.id))
+        .map((t) => ({ name: t.name, used: used.get(t.id) ?? 0, quota: Number(t.days_per_year) })),
     }
-    return map
-  }, [allItems, allMonths, month.period, year])
+  }
 
   const rows = items.map((it) => ({ it, emp: empById.get(it.employee_id), d: drafts[it.id] ?? toDraft(it) }))
   const live = rows.map(({ it, d }) => {
@@ -206,6 +211,8 @@ export default function MonthCard({
       employee_id: emp.id,
       sort_order: items.length,
       ...defaultItem(emp, loggedAdvance.get(emp.id) ?? 0),
+      leave_days: loggedLeave(emp.id),
+      note: leaveNote(monthLeaves(emp.id), leaveTypes) || null,
     })
     if (error) { toast.error('ไม่สำเร็จ: ' + error.message); return }
     setAddEmp('')
@@ -264,7 +271,6 @@ export default function MonthCard({
                 <tbody className="divide-y divide-gray-50">
                   {rows.map(({ it, emp }, i) => {
                     const f = live[i].f
-                    const ytd = (leaveBefore.get(it.employee_id) ?? 0) + f.leave_days
                     const other = f.other_income - f.other_deduction
                     return (
                       <tr key={it.id}>
@@ -287,10 +293,7 @@ export default function MonthCard({
                         {has('social_security') && <td className="text-right px-2 text-red-600">{f.social_security ? '−' + baht(f.social_security) : '-'}</td>}
                         <td className="text-right px-2 text-red-600">{f.advance ? '−' + baht(f.advance) : '-'}</td>
                         <td className="text-right px-2 font-bold text-[#7A4E2D]">{baht(payout(live[i].net))}</td>
-                        <td className="px-2 text-gray-600">
-                          {f.leave_days ? `${f.leave_days} วัน · ` : ''}
-                          <span className="text-gray-400">{ytd}/{Number(emp?.leave_quota ?? 20)}</span>
-                        </td>
+                        <td className="px-2 text-gray-600">{f.leave_days ? `${f.leave_days} วัน` : '-'}</td>
                         <td className="pl-2 text-gray-500 max-w-[16rem] truncate" title={it.note ?? ''}>{it.note}</td>
                       </tr>
                     )
@@ -302,8 +305,8 @@ export default function MonthCard({
             <div className="space-y-3">
               {rows.map(({ it, emp, d }, i) => {
                 const logged = loggedAdvance.get(it.employee_id) ?? 0
-                const ytd = (leaveBefore.get(it.employee_id) ?? 0) + n(d.leave_days)
-                const quota = Number(emp?.leave_quota ?? 20)
+                const leaveLogged = loggedLeave(it.employee_id)
+                const balance = emp ? leaveBalance(emp) : null
                 return (
                   <div key={it.id} className="rounded-lg border border-gray-200 p-3">
                     <div className="flex items-start gap-2 mb-3">
@@ -314,6 +317,16 @@ export default function MonthCard({
                           {emp && ` · OT ฿${baht(emp.ot_rate)}/ชม. · วันหยุด ฿${baht(holidayRate(emp))}/วัน`}
                           {emp?.social_security && ` · ประกันสังคม ${emp.social_security_rate}%`}
                         </p>
+                        {balance && balance.list.length > 0 && (
+                          <p className="text-[11px] text-gray-500 mt-0.5">
+                            วันลารอบ {shortDate(balance.range.start)} – {shortDate(lastDay(balance.range.end))}:{' '}
+                            {balance.list.map((b, j) => (
+                              <span key={b.name} className={b.used > b.quota ? 'text-red-600 font-medium' : ''}>
+                                {j > 0 && ' · '}{b.name} {b.used}/{b.quota}
+                              </span>
+                            ))}
+                          </p>
+                        )}
                       </div>
                       <button onClick={() => removeRow(it)} className="ml-auto p-1 text-gray-300 hover:text-red-600" aria-label="เอาออก">
                         <X size={15} />
@@ -332,7 +345,17 @@ export default function MonthCard({
                         label="ลาเดือนนี้ (วัน)"
                         value={d.leave_days}
                         onChange={(v) => change(it.id, 'leave_days', v)}
-                        hint={<span className={ytd > quota ? 'text-red-600 font-medium' : ''}>สะสม {ytd}/{quota}</span>}
+                        hint={
+                          leaveLogged !== n(d.leave_days) ? (
+                            <button
+                              type="button"
+                              onClick={() => change(it.id, 'leave_days', String(leaveLogged))}
+                              className="text-[#C4865A] hover:underline"
+                            >
+                              บันทึกลาไว้ {leaveLogged} วัน — ใช้ยอดนี้
+                            </button>
+                          ) : leaveLogged > 0 ? 'ตรงกับที่บันทึกลา' : undefined
+                        }
                       />
                       <Field label="ประกันสังคม" value={d.social_security} onChange={(v) => change(it.id, 'social_security', v)} />
                       <Field

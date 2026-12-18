@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
-import { ChevronLeft, ChevronRight, Plus, Wallet, Users, HandCoins } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, Wallet, Users, HandCoins, CalendarOff } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { thaiToday } from '@/lib/thaiDate'
 import {
@@ -13,9 +13,11 @@ import {
 import MonthCard from './MonthCard'
 import EmployeesTab from './EmployeesTab'
 import AdvancesTab from './AdvancesTab'
+import LeaveTab from './LeaveTab'
+import { leaveNote, type LeaveRecord, type LeaveType } from '@/lib/leave'
 
 type Item = PayrollItem & { updated_at: string }
-type Tab = 'payroll' | 'advances' | 'employees'
+type Tab = 'payroll' | 'leave' | 'advances' | 'employees'
 
 /** เดือนถัดจาก period ('YYYY-MM-01') */
 function nextPeriod(period: string) {
@@ -25,12 +27,15 @@ function nextPeriod(period: string) {
 }
 
 export default function PayrollClient({
-  employees, months, items, advances,
+  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords,
 }: {
   employees: Employee[]
   months: PayrollMonth[]
   items: Item[]
   advances: SalaryAdvance[]
+  leaveReady: boolean
+  leaveTypes: LeaveType[]
+  leaveRecords: LeaveRecord[]
 }) {
   const router = useRouter()
   const [tab, setTab] = useState<Tab>('payroll')
@@ -88,7 +93,16 @@ export default function PayrollClient({
       const adv = advances
         .filter((a) => a.employee_id === emp.id && a.advance_date >= start && a.advance_date < end)
         .reduce((s, a) => s + Number(a.amount), 0)
-      return { month_id: month.id, employee_id: emp.id, sort_order: i, ...defaultItem(emp, adv) }
+      const leaves = leaveRecords.filter((r) => r.employee_id === emp.id && r.leave_date >= start && r.leave_date < end)
+      const base = defaultItem(emp, adv)
+      return {
+        month_id: month.id,
+        employee_id: emp.id,
+        sort_order: i,
+        ...base,
+        leave_days: leaves.reduce((s, r) => s + Number(r.days), 0),
+        note: leaveNote(leaves, leaveTypes) || null,
+      }
     })
     const { error: itemErr } = await supabase.from('payroll_items').insert(rows)
     setCreating(false)
@@ -117,11 +131,22 @@ export default function PayrollClient({
     <div>
       <div className="flex flex-wrap gap-1 mb-5 bg-white border border-gray-100 rounded-xl p-1 w-fit shadow-sm">
         {tabBtn('payroll', 'เงินเดือน', Wallet)}
+        {tabBtn('leave', 'วันลา', CalendarOff)}
         {tabBtn('advances', 'เบิกล่วงหน้า', HandCoins)}
         {tabBtn('employees', 'พนักงาน', Users)}
       </div>
 
       {tab === 'employees' && <EmployeesTab employees={employees} />}
+
+      {tab === 'leave' && (
+        leaveReady ? (
+          <LeaveTab employees={employees} types={leaveTypes} records={leaveRecords} months={months} items={items} />
+        ) : (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            ยังไม่ได้รัน <code>supabase-migration-payroll-leave.sql</code> ใน Supabase SQL Editor
+          </div>
+        )
+      )}
 
       {tab === 'advances' && (
         <AdvancesTab employees={employees} advances={advances} months={months} items={items} />
@@ -180,11 +205,11 @@ export default function PayrollClient({
                   key={`${m.id}:${m.status}:${stamp}:${list.length}`}
                   month={m}
                   items={list}
-                  allItems={items}
-                  allMonths={months}
                   employees={employees}
                   empById={empById}
                   advances={advances}
+                  leaveTypes={leaveTypes}
+                  leaveRecords={leaveRecords}
                   open={openId === m.id}
                   onToggle={() => setOpenId(openId === m.id ? null : m.id)}
                 />

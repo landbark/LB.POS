@@ -1,17 +1,20 @@
 import { createClient } from '@/lib/supabase/server'
 import PayrollClient from './PayrollClient'
 import type { Employee, PayrollItem, PayrollMonth, SalaryAdvance } from '@/lib/payroll'
+import type { LeaveRecord, LeaveType } from '@/lib/leave'
 
 // เจ้าของร้านเท่านั้น — proxy.ts กันหน้า และ RLS ของทั้ง 4 ตารางเป็น is_admin() อีกชั้น
 export default async function PayrollPage() {
   const supabase = await createClient()
 
   // ข้อมูลน้อย (ไม่กี่คน × 12 เดือนต่อปี) ดึงมาทั้งหมดแล้วกรองปีฝั่งหน้าจอ
-  const [employees, months, items, advances] = await Promise.all([
+  const [employees, months, items, advances, leaveTypes, leaveRecords] = await Promise.all([
     supabase.from('employees').select('*').order('active', { ascending: false }).order('sort_order').order('created_at'),
     supabase.from('payroll_months').select('*').order('period', { ascending: false }),
     supabase.from('payroll_items').select('*, updated_at').order('sort_order'),
     supabase.from('salary_advances').select('*').order('advance_date', { ascending: false }).order('created_at', { ascending: false }),
+    supabase.from('leave_types').select('*').order('sort_order').order('created_at'),
+    supabase.from('leave_records').select('*').order('leave_date', { ascending: false }).order('created_at', { ascending: false }),
   ])
 
   const missing = [employees, months, items, advances].find((r) => r.error)?.error
@@ -32,6 +35,10 @@ export default async function PayrollPage() {
           months={(months.data ?? []) as PayrollMonth[]}
           items={(items.data ?? []) as (PayrollItem & { updated_at: string })[]}
           advances={(advances.data ?? []) as SalaryAdvance[]}
+          // วันลาเป็น migration แยก (supabase-migration-payroll-leave.sql) — ยังไม่รันก็ใช้หน้าเงินเดือนได้
+          leaveReady={!leaveTypes.error && !leaveRecords.error}
+          leaveTypes={(leaveTypes.data ?? []) as LeaveType[]}
+          leaveRecords={(leaveRecords.data ?? []) as LeaveRecord[]}
         />
       )}
     </div>

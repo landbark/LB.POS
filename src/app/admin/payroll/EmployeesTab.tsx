@@ -6,11 +6,13 @@ import toast from 'react-hot-toast'
 import { Check, Edit, Plus, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { baht, holidayRate, type Employee } from '@/lib/payroll'
+import { serviceLength, shortDate } from '@/lib/leave'
+import { thaiToday } from '@/lib/thaiDate'
 
 const empty = {
   full_name: '', nickname: '', national_id: '', base_salary: '', diligence_default: '0',
   ot_rate: '50', holiday_rate: '', social_security: true, social_security_rate: '5',
-  leave_quota: '20', start_date: '', active: true, note: '',
+  start_date: '', active: true, note: '',
 }
 type Form = typeof empty
 
@@ -22,6 +24,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
   const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [form, setForm] = useState<Form>(empty)
   const [saving, setSaving] = useState(false)
+  const today = thaiToday()
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((p) => ({ ...p, [k]: v }))
 
@@ -37,7 +40,6 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
       holiday_rate: e.holiday_rate === null ? '' : String(Number(e.holiday_rate)),
       social_security: e.social_security,
       social_security_rate: String(Number(e.social_security_rate)),
-      leave_quota: String(Number(e.leave_quota)),
       start_date: e.start_date ?? '',
       active: e.active,
       note: e.note ?? '',
@@ -59,7 +61,6 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
       holiday_rate: form.holiday_rate.trim() === '' ? null : num(form.holiday_rate),
       social_security: form.social_security,
       social_security_rate: num(form.social_security_rate, 5),
-      leave_quota: num(form.leave_quota, 20),
       start_date: form.start_date || null,
       active: form.active,
       note: form.note.trim() || null,
@@ -128,10 +129,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
             )}
           </div>
         </L>
-        <L label="วันลาต่อปี">
-          <input className={inputClass} type="number" inputMode="decimal" value={form.leave_quota} onChange={(e) => set('leave_quota', e.target.value)} />
-        </L>
-        <L label="เริ่มงาน">
+        <L label="วันเริ่มงาน" hint="รอบวันลารีเซตทุกวันครบรอบนี้">
           <input className={inputClass} type="date" value={form.start_date} onChange={(e) => set('start_date', e.target.value)} />
         </L>
         <L label="สถานะ">
@@ -172,6 +170,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
           <thead className="bg-gray-50 border-b border-gray-100 text-xs text-gray-500">
             <tr>
               <th className="text-left font-medium px-4 py-3">พนักงาน</th>
+              <th className="text-left font-medium px-4 py-3">เริ่มงาน</th>
               <th className="text-left font-medium px-4 py-3">เลขประจำตัว</th>
               <th className="text-right font-medium px-4 py-3">เงินเดือน</th>
               <th className="text-right font-medium px-4 py-3">OT/ชม.</th>
@@ -184,12 +183,22 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
           <tbody className="divide-y divide-gray-50">
             {employees.map((e) =>
               editing === e.id ? (
-                <tr key={e.id}><td colSpan={8} className="p-3">{formCard}</td></tr>
+                <tr key={e.id}><td colSpan={9} className="p-3">{formCard}</td></tr>
               ) : (
                 <tr key={e.id} className={e.active ? '' : 'opacity-50'}>
                   <td className="px-4 py-3">
                     <p className="font-medium text-gray-900">{e.nickname || e.full_name}</p>
                     {e.nickname && <p className="text-[11px] text-gray-400">{e.full_name}</p>}
+                  </td>
+                  <td className="px-4 py-3">
+                    {e.start_date ? (
+                      <>
+                        <p className="text-gray-700">{shortDate(e.start_date)}</p>
+                        <p className="text-[11px] text-gray-400">อายุงาน {serviceLength(e.start_date, today)}</p>
+                      </>
+                    ) : (
+                      <button onClick={() => startEdit(e)} className="text-xs text-[#C4865A] hover:underline">ใส่วันเริ่มงาน</button>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-gray-500 font-mono text-xs">{e.national_id ?? '-'}</td>
                   <td className="px-4 py-3 text-right font-medium">{baht(e.base_salary)}</td>
@@ -213,7 +222,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
               )
             )}
             {employees.length === 0 && (
-              <tr><td colSpan={8} className="px-4 py-10 text-center text-gray-400">ยังไม่มีพนักงาน</td></tr>
+              <tr><td colSpan={9} className="px-4 py-10 text-center text-gray-400">ยังไม่มีพนักงาน</td></tr>
             )}
           </tbody>
         </table>
