@@ -7,51 +7,79 @@ import { thaiToday } from '@/lib/thaiDate'
 import { lastDay, leaveYear, shortDate, usedByType, type LeaveRecord } from '@/lib/leave'
 
 /**
- * พนักงานขอลาเอง — ตาราง employees / leave_records เป็นของเจ้าของเท่านั้น (RLS is_admin)
- * route นี้จึงใช้ service role แต่คืนเฉพาะที่พนักงานควรเห็น: ชื่อเล่น, ประเภทวันลา,
- * สิทธิ์วันลาของคนที่เลือก และคำขอของคนนั้น — ไม่มีเงินเดือน/เลขบัตร
+ * หน้า "ของฉัน" ของพนักงาน — ขอลา + ดูสลิปเงินเดือนของตัวเอง
  *
- * บัญชี Cashier ใช้ร่วมกันหลายคน (ดู project memory) จึงให้เลือกชื่อตัวเองในหน้าขอลา
- * แทนการผูกกับบัญชีที่ล็อกอิน
+ * ตาราง employees / payroll_* / leave_records เป็นของเจ้าของเท่านั้น (RLS is_admin)
+ * route นี้ใช้ service role แต่ "ตัวพนักงาน" มาจากบัญชีที่ล็อกอินเสมอ (employees.profile_id)
+ * ไม่รับ employee_id จากเบราว์เซอร์ — ไม่งั้นใครก็เปลี่ยนไอดีดูเงินเดือนคนอื่นได้
  */
 
 const bad = (message: string, status = 400) => NextResponse.json({ error: message }, { status })
 
-export async function GET(req: NextRequest) {
+type Admin = ReturnType<typeof createAdminClient>
+
+async function myEmployee(admin: Admin, profileId: string) {
+  const { data, error } = await admin
+    .from('employees')
+    .select('id, nickname, full_name, start_date')
+    .eq('profile_id', profileId)
+    .eq('active', true)
+    .maybeSingle()
+  return { emp: data, error }
+}
+
+export async function GET() {
   const staff = await getStaff()
   if (!staff) return bad('ไม่มีสิทธิ์', 401)
   const admin = createAdminClient()
-  const employeeId = req.nextUrl.searchParams.get('employee')
 
-  const [{ data: employees, error }, { data: types }] = await Promise.all([
-    admin.from('employees').select('id, nickname, full_name, start_date').eq('active', true).order('sort_order'),
-    admin.from('leave_types').select('id, name, days_per_year, sort_order, active').eq('active', true).order('sort_order'),
-  ])
-  if (error) return bad('ยังไม่ได้เปิดระบบวันลา', 503)
-
-  const list = (employees ?? []).map((e) => ({ id: e.id, name: e.nickname || e.full_name }))
-  const emp = (employees ?? []).find((e) => e.id === employeeId)
-  if (!emp) return NextResponse.json({ employees: list, types: types ?? [] })
+  const { emp, error } = await myEmployee(admin, staff.userId)
+  if (error) return bad('ยังไม่ได้เปิดระบบนี้', 503)
+  if (!emp) return NextResponse.json({ linked: false, accountName: staff.name })
 
   const today = thaiToday()
   const range = leaveYear(emp.start_date, today)
   // ประวัติคำขอ: ตั้งแต่ต้นรอบวันลา หรือย้อน 3 เดือน แล้วแต่อันไหนไกลกว่า (+ คำขอล่วงหน้าทั้งหมด)
   const since = [range.start, shiftDays(today, -90)].sort()[0]
-  const { data: records } = await admin
-    .from('leave_records')
-    .select('id, employee_id, leave_type_id, leave_date, days, note, status, review_note, created_at')
-    .eq('employee_id', emp.id)
-    .gte('leave_date', since)
-    .order('leave_date', { ascending: false })
+  const monthStart = today.slice(0, 7) + '-01'
+
+  const [{ data: types }, { data: records }, { data: items }, { data: advances }] = await Promise.all([
+    admin.from('leave_types').select('id, name, days_per_year').eq('active', true).order('sort_order'),
+    admin
+      .from('leave_records')
+      .select('id, employee_id, leave_type_id, leave_date, days, note, status, review_note, created_at')
+      .eq('employee_id', emp.id)
+      .gte('leave_date', since)
+      .order('leave_date', { ascending: false }),
+    // สลิป: เฉพาะเดือนที่เจ้าของกด "จ่ายแล้ว" — เดือนที่ยังทำอยู่ตัวเลขยังไม่นิ่ง
+    admin
+      .from('payroll_items')
+      .select(`base_salary, diligence, ot_hours, ot_pay, holiday_days, holiday_pay, holiday_ot_hours, holiday_ot_pay,
+        booth_days, booth_pay, booth_detail, other_income, other_deduction, leave_days, social_security, advance,
+        gross, net, note, payroll_months!inner(period, status, paid_at)`)
+      .eq('employee_id', emp.id)
+      .eq('payroll_months.status', 'paid'),
+    // เบิกล่วงหน้าเดือนนี้ (ยังไม่ได้ทำเงินเดือน) — ให้รู้ว่าสิ้นเดือนจะถูกหักเท่าไหร่
+    admin
+      .from('salary_advances')
+      .select('advance_date, amount, note')
+      .eq('employee_id', emp.id)
+      .gte('advance_date', monthStart)
+      .order('advance_date'),
+  ])
 
   const all = (records ?? []) as (LeaveRecord & { status: string; review_note: string | null })[]
-  const approved = all.filter((r) => r.status === 'approved')
-  const pending = all.filter((r) => r.status === 'pending')
-  const used = usedByType(approved, emp.id, range)
-  const waiting = usedByType(pending, emp.id, range)
+  const used = usedByType(all.filter((r) => r.status === 'approved'), emp.id, range)
+  const waiting = usedByType(all.filter((r) => r.status === 'pending'), emp.id, range)
+
+  type Slip = { payroll_months: { period: string; paid_at: string | null } } & Record<string, unknown>
+  const payslips = ((items ?? []) as unknown as Slip[])
+    .map(({ payroll_months: m, ...rest }) => ({ period: m.period, paid_at: m.paid_at, ...rest }))
+    .sort((a, b) => b.period.localeCompare(a.period))
 
   return NextResponse.json({
-    employees: list,
+    linked: true,
+    name: emp.nickname || emp.full_name,
     types: types ?? [],
     cycle: { start: range.start, end: lastDay(range.end), hasStartDate: !!emp.start_date },
     balance: (types ?? []).map((t) => ({
@@ -69,8 +97,9 @@ export async function GET(req: NextRequest) {
       note: r.note,
       status: r.status,
       review_note: r.review_note,
-      created_at: r.created_at,
     })),
+    payslips,
+    advancesThisMonth: advances ?? [],
   })
 }
 
@@ -78,7 +107,6 @@ export async function POST(req: NextRequest) {
   const staff = await getStaff()
   if (!staff) return bad('ไม่มีสิทธิ์', 401)
   const body = (await req.json().catch(() => null)) as {
-    employee_id?: string
     leave_type_id?: string
     leave_date?: string
     days?: number
@@ -93,11 +121,14 @@ export async function POST(req: NextRequest) {
   }
 
   const admin = createAdminClient()
-  const [{ data: emp }, { data: type }] = await Promise.all([
-    admin.from('employees').select('id, nickname, full_name, start_date').eq('id', body.employee_id ?? '').eq('active', true).maybeSingle(),
-    admin.from('leave_types').select('id, name, days_per_year').eq('id', body.leave_type_id ?? '').eq('active', true).maybeSingle(),
-  ])
-  if (!emp) return bad('ไม่พบพนักงาน')
+  const { emp } = await myEmployee(admin, staff.userId)
+  if (!emp) return bad('บัญชีนี้ยังไม่ได้ผูกกับพนักงาน — ให้เจ้าของร้านผูกให้ก่อน', 403)
+  const { data: type } = await admin
+    .from('leave_types')
+    .select('id, name, days_per_year')
+    .eq('id', body.leave_type_id ?? '')
+    .eq('active', true)
+    .maybeSingle()
   if (!type) return bad('ไม่พบประเภทการลา')
 
   const note = (body.note ?? '').trim().slice(0, 300) || null
@@ -120,7 +151,7 @@ export async function POST(req: NextRequest) {
   const range = leaveYear(emp.start_date, body.leave_date)
   const { data: approved } = await admin
     .from('leave_records')
-    .select('employee_id, leave_type_id, leave_date, days')
+    .select('days')
     .eq('employee_id', emp.id)
     .eq('leave_type_id', type.id)
     .eq('status', 'approved')
@@ -153,16 +184,18 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ ok: true, id: row.id })
 }
 
-/** ยกเลิกคำขอที่ยังรออนุมัติ (อนุมัติ/ไม่อนุมัติไปแล้ว ยกเลิกเองไม่ได้ ต้องให้เจ้าของแก้) */
+/** ยกเลิกคำขอของตัวเองที่ยังรออนุมัติ (ตัดสินไปแล้ว ยกเลิกเองไม่ได้ ต้องให้เจ้าของแก้) */
 export async function DELETE(req: NextRequest) {
   const staff = await getStaff()
   if (!staff) return bad('ไม่มีสิทธิ์', 401)
-  const id = req.nextUrl.searchParams.get('id') ?? ''
   const admin = createAdminClient()
+  const { emp } = await myEmployee(admin, staff.userId)
+  if (!emp) return bad('บัญชีนี้ยังไม่ได้ผูกกับพนักงาน', 403)
   const { data, error } = await admin
     .from('leave_records')
     .delete()
-    .eq('id', id)
+    .eq('id', req.nextUrl.searchParams.get('id') ?? '')
+    .eq('employee_id', emp.id)
     .eq('status', 'pending')
     .select('id')
   if (error) return bad(error.message, 500)

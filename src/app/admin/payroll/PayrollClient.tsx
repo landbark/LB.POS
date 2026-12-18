@@ -11,7 +11,7 @@ import {
   type Employee, type PayrollItem, type PayrollMonth, type SalaryAdvance,
 } from '@/lib/payroll'
 import MonthCard, { type BoothDay } from './MonthCard'
-import EmployeesTab from './EmployeesTab'
+import EmployeesTab, { type StaffProfile } from './EmployeesTab'
 import AdvancesTab from './AdvancesTab'
 import LeaveTab from './LeaveTab'
 import { leaveNote, type LeaveRecord, type LeaveRequest, type LeaveType } from '@/lib/leave'
@@ -27,7 +27,7 @@ function nextPeriod(period: string) {
 }
 
 export default function PayrollClient({
-  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords, leaveRequests, boothTrips, initialTab,
+  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords, leaveRequests, boothTrips, initialTab, profiles,
 }: {
   employees: Employee[]
   months: PayrollMonth[]
@@ -38,6 +38,7 @@ export default function PayrollClient({
   leaveRecords: LeaveRecord[]
   leaveRequests: LeaveRequest[]
   initialTab?: 'leave'
+  profiles: StaffProfile[]
   boothTrips: { name: string | null; location: string | null; trip_date: string }[]
 }) {
   const router = useRouter()
@@ -156,7 +157,7 @@ export default function PayrollClient({
         {tabBtn('employees', 'พนักงาน', Users)}
       </div>
 
-      {tab === 'employees' && <EmployeesTab employees={employees} />}
+      {tab === 'employees' && <EmployeesTab employees={employees} profiles={profiles} />}
 
       {tab === 'leave' && (
         leaveReady ? (

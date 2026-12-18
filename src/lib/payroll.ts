@@ -19,6 +19,8 @@ export interface Employee {
   holiday_ot_rate: number | null
   /** วันหยุดประจำสัปดาห์ 0 = อาทิตย์ … 6 = เสาร์ */
   days_off: number[]
+  /** บัญชีล็อกอินของคนนี้ — ใช้ขอลา/ดูสลิปของตัวเองที่หน้า "ของฉัน" */
+  profile_id?: string | null
   /** ทำงานวันออกบูธ 8 + OT (วันบูธทำงานสองคน: คนนึงไปบูธ คนนึงอยู่ร้าน) */
   booth_staff: boolean
   social_security: boolean

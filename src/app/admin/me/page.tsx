@@ -1,14 +1,12 @@
-import LeaveRequestClient from './LeaveRequestClient'
+import MyClient from './MyClient'
 
-// พนักงานขอลาเอง — ทุก role เข้าได้ (ข้อมูลผ่าน /api/leave-requests ไม่มีเงินเดือน)
-export default function LeaveRequestPage() {
+// พนักงานดูของตัวเอง — ขอลา + สลิปเงินเดือน (ข้อมูลผ่าน /api/leave-requests ผูกกับบัญชีที่ล็อกอิน)
+export default function MyPage() {
   return (
     <div className="max-w-3xl">
-      <h1 className="text-2xl font-bold text-gray-900 mb-1">ขอลา</h1>
-      <p className="text-sm text-gray-500 mb-6">
-        เลือกชื่อตัวเอง แล้วส่งคำขอลา — เจ้าของร้านอนุมัติแล้วถึงนับเป็นวันลา
-      </p>
-      <LeaveRequestClient />
+      <h1 className="text-2xl font-bold text-gray-900 mb-1">ลา / เงินเดือนของฉัน</h1>
+      <p className="text-sm text-gray-500 mb-6">ขอลา ดูวันลาที่เหลือ และสลิปเงินเดือนของตัวเอง — คนอื่นไม่เห็น</p>
+      <MyClient />
     </div>
   )
 }

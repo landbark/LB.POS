@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import PayrollClient from './PayrollClient'
 import type { Employee, PayrollItem, PayrollMonth, SalaryAdvance } from '@/lib/payroll'
 import type { LeaveRequest, LeaveType } from '@/lib/leave'
+import type { StaffProfile } from './EmployeesTab'
 
 // เจ้าของร้านเท่านั้น — proxy.ts กันหน้า และ RLS ของทั้ง 4 ตารางเป็น is_admin() อีกชั้น
 export default async function PayrollPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
@@ -9,7 +10,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
   const supabase = await createClient()
 
   // ข้อมูลน้อย (ไม่กี่คน × 12 เดือนต่อปี) ดึงมาทั้งหมดแล้วกรองปีฝั่งหน้าจอ
-  const [employees, months, items, advances, leaveTypes, leaveRecords, booths] = await Promise.all([
+  const [employees, months, items, advances, leaveTypes, leaveRecords, booths, profiles] = await Promise.all([
     supabase.from('employees').select('*').order('active', { ascending: false }).order('sort_order').order('created_at'),
     supabase.from('payroll_months').select('*').order('period', { ascending: false }),
     supabase.from('payroll_items').select('*, updated_at').order('sort_order'),
@@ -18,6 +19,8 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
     supabase.from('leave_records').select('*').order('leave_date', { ascending: false }).order('created_at', { ascending: false }),
     // วันออกบูธ → คิดเงินบูธให้พนักงาน
     supabase.from('booth_trips').select('name, location, trip_date').order('trip_date'),
+    // บัญชีล็อกอิน ไว้ผูกกับพนักงาน (หน้า "ของฉัน")
+    supabase.from('profiles').select('id, name, email, role, active').order('name'),
   ])
 
   const missing = [employees, months, items, advances].find((r) => r.error)?.error
@@ -45,6 +48,7 @@ export default async function PayrollPage({ searchParams }: { searchParams: Prom
           leaveRecords={((leaveRecords.data ?? []) as LeaveRequest[]).filter((r) => (r.status ?? 'approved') === 'approved')}
           leaveRequests={((leaveRecords.data ?? []) as LeaveRequest[]).filter((r) => r.status === 'pending')}
           initialTab={tab === 'leave' ? 'leave' : undefined}
+          profiles={(profiles.data ?? []) as StaffProfile[]}
           boothTrips={(booths.data ?? []) as { name: string | null; location: string | null; trip_date: string }[]}
         />
       )}

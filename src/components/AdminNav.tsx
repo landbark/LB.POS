@@ -74,7 +74,7 @@ const navItems = [
   { href: '/admin/payroll', label: 'เงินเดือนพนักงาน', icon: Banknote, adminOnly: true },
   { href: '/admin/notifications', label: 'แจ้งเตือน Telegram', icon: Bell, adminOnly: false },
   { href: '/admin/settings', label: 'ตั้งค่า', icon: Settings, adminOnly: true },
-  { href: '/admin/leave', label: 'ขอลา', icon: CalendarOff, adminOnly: false, vetHidden: true },
+  { href: '/admin/me', label: 'ลา / เงินเดือนของฉัน', icon: CalendarOff, adminOnly: false, vetHidden: true },
   { href: '/admin/help', label: 'คู่มือพนักงาน', icon: BookOpen, adminOnly: false },
 ]
 

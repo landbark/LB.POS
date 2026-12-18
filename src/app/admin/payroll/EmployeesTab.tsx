@@ -16,7 +16,7 @@ import { thaiToday } from '@/lib/thaiDate'
 const empty = {
   full_name: '', nickname: '', national_id: '', base_salary: '', diligence_default: '0',
   ot_rate: '', holiday_rate: '', holiday_ot_rate: '', social_security: true, social_security_rate: '5',
-  days_off: [0] as number[], booth_staff: false,
+  days_off: [0] as number[], booth_staff: false, profile_id: '',
   start_date: '', active: true, note: '',
 }
 type Form = typeof empty
@@ -27,7 +27,16 @@ const fmtRate = (v: number) => baht(Math.round(v * 100) / 100)
 const inputClass =
   'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#C4865A]/40'
 
-export default function EmployeesTab({ employees }: { employees: Employee[] }) {
+/** บัญชีล็อกอินในระบบ (profiles) */
+export interface StaffProfile {
+  id: string
+  name: string | null
+  email: string | null
+  role: string
+  active: boolean
+}
+
+export default function EmployeesTab({ employees, profiles }: { employees: Employee[]; profiles: StaffProfile[] }) {
   const router = useRouter()
   const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [form, setForm] = useState<Form>(empty)
@@ -49,6 +58,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
       holiday_ot_rate: optRate(e.holiday_ot_rate),
       days_off: e.days_off ?? [],
       booth_staff: e.booth_staff,
+      profile_id: e.profile_id ?? '',
       social_security: e.social_security,
       social_security_rate: String(Number(e.social_security_rate)),
       start_date: e.start_date ?? '',
@@ -74,6 +84,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
       holiday_ot_rate: form.holiday_ot_rate.trim() === '' ? null : num(form.holiday_ot_rate),
       days_off: [...form.days_off].sort(),
       booth_staff: form.booth_staff,
+      profile_id: form.profile_id || null,
       social_security: form.social_security,
       social_security_rate: num(form.social_security_rate, 5),
       start_date: form.start_date || null,
@@ -87,7 +98,10 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
       ? await supabase.from('employees').insert({ ...payload, sort_order: employees.length })
       : await supabase.from('employees').update(payload).eq('id', editing!)
     setSaving(false)
-    if (error) { toast.error('บันทึกไม่สำเร็จ: ' + error.message); return }
+    if (error) {
+      toast.error(error.code === '23505' ? 'บัญชีนี้ผูกกับพนักงานคนอื่นอยู่แล้ว' : 'บันทึกไม่สำเร็จ: ' + error.message)
+      return
+    }
     toast.success(editing === 'new' ? 'เพิ่มพนักงานแล้ว' : 'แก้ไขแล้ว — มีผลกับเดือนที่สร้างใหม่ เดือนเก่าไม่เปลี่ยน')
     setEditing(null)
     router.refresh()
@@ -179,6 +193,21 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
         <L label="วันเริ่มงาน" hint="รอบวันลารีเซตทุกวันครบรอบนี้">
           <input className={inputClass} type="date" value={form.start_date} onChange={(e) => set('start_date', e.target.value)} />
         </L>
+        <L label="บัญชีล็อกอิน" hint="ใช้ขอลา/ดูสลิปของตัวเองที่เมนู &quot;ลา / เงินเดือนของฉัน&quot;">
+          <select className={inputClass} value={form.profile_id} onChange={(e) => set('profile_id', e.target.value)}>
+            <option value="">— ไม่ผูก —</option>
+            {profiles
+              .filter((p) => p.active && p.role !== 'admin')
+              .map((p) => {
+                const taken = employees.find((x) => x.profile_id === p.id && x.id !== editing)
+                return (
+                  <option key={p.id} value={p.id} disabled={!!taken}>
+                    {p.name || p.email}{p.email && p.name ? ` (${p.email})` : ''}{taken ? ` — ผูกกับ${taken.nickname || taken.full_name}แล้ว` : ''}
+                  </option>
+                )
+              })}
+          </select>
+        </L>
         <L label="สถานะ">
           <label className="flex items-center gap-1.5 text-sm py-2">
             <input type="checkbox" checked={form.active} onChange={(e) => set('active', e.target.checked)} />
@@ -237,6 +266,11 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
                   <td className="px-4 py-3">
                     <p className="font-medium text-gray-900">{e.nickname || e.full_name}</p>
                     {e.nickname && <p className="text-[11px] text-gray-400">{e.full_name}</p>}
+                    <p className="text-[11px] text-gray-400">
+                      {e.profile_id
+                        ? `บัญชี: ${profiles.find((p) => p.id === e.profile_id)?.name ?? '—'}`
+                        : e.active ? 'ยังไม่ผูกบัญชีล็อกอิน' : ''}
+                    </p>
                   </td>
                   <td className="px-4 py-3">
                     {e.start_date ? (
