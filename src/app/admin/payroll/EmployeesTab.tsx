@@ -5,16 +5,24 @@ import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
 import { Check, Edit, Plus, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { baht, holidayRate, type Employee } from '@/lib/payroll'
+import {
+  baht, daysOffLabel, holidayOtRate, holidayRate, otRate, DAY_SHORT_TH, HOLIDAY_OT_MULTIPLIER, OT_MULTIPLIER,
+  type Employee,
+} from '@/lib/payroll'
 import { serviceLength, shortDate } from '@/lib/leave'
 import { thaiToday } from '@/lib/thaiDate'
 
+// ช่องอัตราเว้นว่าง = คิดตาม พ.ร.บ.คุ้มครองแรงงานอัตโนมัติ (ดู src/lib/payroll.ts)
 const empty = {
   full_name: '', nickname: '', national_id: '', base_salary: '', diligence_default: '0',
-  ot_rate: '50', holiday_rate: '', social_security: true, social_security_rate: '5',
+  ot_rate: '', holiday_rate: '', holiday_ot_rate: '', social_security: true, social_security_rate: '5',
+  days_off: [0] as number[], booth_staff: false,
   start_date: '', active: true, note: '',
 }
 type Form = typeof empty
+
+const optRate = (v: number | null) => (v === null ? '' : String(Number(v)))
+const fmtRate = (v: number) => baht(Math.round(v * 100) / 100)
 
 const inputClass =
   'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#C4865A]/40'
@@ -36,8 +44,11 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
       national_id: e.national_id ?? '',
       base_salary: String(Number(e.base_salary)),
       diligence_default: String(Number(e.diligence_default)),
-      ot_rate: String(Number(e.ot_rate)),
-      holiday_rate: e.holiday_rate === null ? '' : String(Number(e.holiday_rate)),
+      ot_rate: optRate(e.ot_rate),
+      holiday_rate: optRate(e.holiday_rate),
+      holiday_ot_rate: optRate(e.holiday_ot_rate),
+      days_off: e.days_off ?? [],
+      booth_staff: e.booth_staff,
       social_security: e.social_security,
       social_security_rate: String(Number(e.social_security_rate)),
       start_date: e.start_date ?? '',
@@ -50,6 +61,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
     if (!form.full_name.trim()) { toast.error('ใส่ชื่อ-นามสกุล'); return }
     const salary = parseFloat(form.base_salary)
     if (!Number.isFinite(salary) || salary < 0) { toast.error('ใส่เงินเดือน'); return }
+    if (form.days_off.length === 0) { toast.error('เลือกวันหยุดประจำสัปดาห์อย่างน้อย 1 วัน'); return }
     const num = (s: string, d = 0) => (Number.isFinite(parseFloat(s)) ? parseFloat(s) : d)
     const payload = {
       full_name: form.full_name.trim(),
@@ -57,8 +69,11 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
       national_id: form.national_id.replace(/\D/g, '') || null,
       base_salary: salary,
       diligence_default: num(form.diligence_default),
-      ot_rate: num(form.ot_rate, 50),
+      ot_rate: form.ot_rate.trim() === '' ? null : num(form.ot_rate),
       holiday_rate: form.holiday_rate.trim() === '' ? null : num(form.holiday_rate),
+      holiday_ot_rate: form.holiday_ot_rate.trim() === '' ? null : num(form.holiday_ot_rate),
+      days_off: [...form.days_off].sort(),
+      booth_staff: form.booth_staff,
       social_security: form.social_security,
       social_security_rate: num(form.social_security_rate, 5),
       start_date: form.start_date || null,
@@ -78,6 +93,13 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
     router.refresh()
   }
 
+  const auto = {
+    base_salary: parseFloat(form.base_salary) || 0,
+    ot_rate: null, holiday_rate: null, holiday_ot_rate: null,
+  }
+  const toggleDay = (d: number) =>
+    set('days_off', form.days_off.includes(d) ? form.days_off.filter((x) => x !== d) : [...form.days_off, d])
+
   const formCard = (
     <div className="bg-white rounded-xl border border-[#C4865A]/40 shadow-sm p-4 mb-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -96,18 +118,43 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
         <L label="เบี้ยขยัน (ตั้งต้นทุกเดือน)">
           <input className={inputClass} type="number" inputMode="decimal" value={form.diligence_default} onChange={(e) => set('diligence_default', e.target.value)} />
         </L>
-        <L label="OT บาท/ชั่วโมง">
-          <input className={inputClass} type="number" inputMode="decimal" value={form.ot_rate} onChange={(e) => set('ot_rate', e.target.value)} />
+        <L label="วันหยุดประจำสัปดาห์ *" hint={form.days_off.length ? daysOffLabel(form.days_off) : 'ปกติหยุดสัปดาห์ละ 1 วัน'} className="sm:col-span-2">
+          <div className="flex flex-wrap gap-1">
+            {DAY_SHORT_TH.map((label, d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => toggleDay(d)}
+                className={`w-10 py-1.5 text-sm rounded-lg border ${
+                  form.days_off.includes(d) ? 'bg-[#7A4E2D] border-[#7A4E2D] text-white' : 'border-gray-200 text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </L>
-        <L label="ทำวันหยุด บาท/วัน" hint="เว้นว่าง = เงินเดือน ÷ 30">
-          <input
-            className={inputClass}
-            type="number"
-            inputMode="decimal"
-            value={form.holiday_rate}
-            onChange={(e) => set('holiday_rate', e.target.value)}
-            placeholder={form.base_salary ? baht(Math.round((parseFloat(form.base_salary) / 30) * 100) / 100) : ''}
-          />
+        <L label="ออกบูธ">
+          <label className="flex items-center gap-1.5 text-sm py-2">
+            <input type="checkbox" checked={form.booth_staff} onChange={(e) => set('booth_staff', e.target.checked)} />
+            ไปออกบูธด้วย (คิดเงินบูธให้)
+          </label>
+        </L>
+        <div className="sm:col-span-2 lg:col-span-4 rounded-lg bg-[#FDF6EE] px-3 py-2 text-[11px] text-gray-600">
+          อัตราตาม พ.ร.บ.คุ้มครองแรงงาน: ค่าจ้างต่อชั่วโมง = เงินเดือน ÷ 30 ÷ 8
+          {auto.base_salary > 0 && <> = ฿{fmtRate(auto.base_salary / 240)}</>} · เว้นช่องอัตราว่างไว้ = คิดตามนี้ให้เอง ใส่ตัวเลข = ใช้ตัวเลขนั้นแทน
+        </div>
+        <L label={`OT วันทำงาน บาท/ชม. (${OT_MULTIPLIER} เท่า)`}>
+          <input className={inputClass} type="number" inputMode="decimal" value={form.ot_rate} onChange={(e) => set('ot_rate', e.target.value)}
+            placeholder={auto.base_salary ? 'อัตโนมัติ ' + fmtRate(otRate(auto)) : 'อัตโนมัติ'} />
+        </L>
+        <L label="ทำงานวันหยุด บาท/วัน (+1 เท่า)">
+          <input className={inputClass} type="number" inputMode="decimal" value={form.holiday_rate} onChange={(e) => set('holiday_rate', e.target.value)}
+            placeholder={auto.base_salary ? 'อัตโนมัติ ' + fmtRate(holidayRate(auto)) : 'อัตโนมัติ'} />
+        </L>
+        <L label={`OT ในวันหยุด บาท/ชม. (${HOLIDAY_OT_MULTIPLIER} เท่า)`}>
+          <input className={inputClass} type="number" inputMode="decimal" value={form.holiday_ot_rate} onChange={(e) => set('holiday_ot_rate', e.target.value)}
+            placeholder={auto.base_salary ? 'อัตโนมัติ ' + fmtRate(holidayOtRate(auto)) : 'อัตโนมัติ'} />
         </L>
         <L label="ประกันสังคม">
           <div className="flex items-center gap-2">
@@ -173,8 +220,9 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
               <th className="text-left font-medium px-4 py-3">เริ่มงาน</th>
               <th className="text-left font-medium px-4 py-3">เลขประจำตัว</th>
               <th className="text-right font-medium px-4 py-3">เงินเดือน</th>
+              <th className="text-left font-medium px-4 py-3">วันหยุด</th>
               <th className="text-right font-medium px-4 py-3">OT/ชม.</th>
-              <th className="text-right font-medium px-4 py-3">วันหยุด/วัน</th>
+              <th className="text-right font-medium px-4 py-3">ทำวันหยุด</th>
               <th className="text-left font-medium px-4 py-3">ประกันสังคม</th>
               <th className="text-left font-medium px-4 py-3">สถานะ</th>
               <th className="px-4 py-3"></th>
@@ -183,7 +231,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
           <tbody className="divide-y divide-gray-50">
             {employees.map((e) =>
               editing === e.id ? (
-                <tr key={e.id}><td colSpan={9} className="p-3">{formCard}</td></tr>
+                <tr key={e.id}><td colSpan={10} className="p-3">{formCard}</td></tr>
               ) : (
                 <tr key={e.id} className={e.active ? '' : 'opacity-50'}>
                   <td className="px-4 py-3">
@@ -202,10 +250,19 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
                   </td>
                   <td className="px-4 py-3 text-gray-500 font-mono text-xs">{e.national_id ?? '-'}</td>
                   <td className="px-4 py-3 text-right font-medium">{baht(e.base_salary)}</td>
-                  <td className="px-4 py-3 text-right">{baht(e.ot_rate)}</td>
+                  <td className="px-4 py-3">
+                    <p className={e.days_off?.length ? 'text-gray-700' : 'text-red-600'}>{daysOffLabel(e.days_off ?? [])}</p>
+                    {e.booth_staff && <p className="text-[11px] text-[#C4865A]">ไปออกบูธ</p>}
+                  </td>
                   <td className="px-4 py-3 text-right">
-                    {baht(holidayRate(e))}
-                    {e.holiday_rate === null && <span className="text-[11px] text-gray-400"> (÷30)</span>}
+                    {fmtRate(otRate(e))}
+                    <p className="text-[11px] text-gray-400">วันหยุด {fmtRate(holidayOtRate(e))}</p>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    {fmtRate(holidayRate(e))}/วัน
+                    {e.ot_rate === null && e.holiday_rate === null && e.holiday_ot_rate === null && (
+                      <p className="text-[11px] text-gray-400">ตามกฎหมาย</p>
+                    )}
                   </td>
                   <td className="px-4 py-3">{e.social_security ? `${e.social_security_rate}%` : '-'}</td>
                   <td className="px-4 py-3">
@@ -222,7 +279,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
               )
             )}
             {employees.length === 0 && (
-              <tr><td colSpan={9} className="px-4 py-10 text-center text-gray-400">ยังไม่มีพนักงาน</td></tr>
+              <tr><td colSpan={10} className="px-4 py-10 text-center text-gray-400">ยังไม่มีพนักงาน</td></tr>
             )}
           </tbody>
         </table>

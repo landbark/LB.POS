@@ -8,13 +8,15 @@ export default async function PayrollPage() {
   const supabase = await createClient()
 
   // ข้อมูลน้อย (ไม่กี่คน × 12 เดือนต่อปี) ดึงมาทั้งหมดแล้วกรองปีฝั่งหน้าจอ
-  const [employees, months, items, advances, leaveTypes, leaveRecords] = await Promise.all([
+  const [employees, months, items, advances, leaveTypes, leaveRecords, booths] = await Promise.all([
     supabase.from('employees').select('*').order('active', { ascending: false }).order('sort_order').order('created_at'),
     supabase.from('payroll_months').select('*').order('period', { ascending: false }),
     supabase.from('payroll_items').select('*, updated_at').order('sort_order'),
     supabase.from('salary_advances').select('*').order('advance_date', { ascending: false }).order('created_at', { ascending: false }),
     supabase.from('leave_types').select('*').order('sort_order').order('created_at'),
     supabase.from('leave_records').select('*').order('leave_date', { ascending: false }).order('created_at', { ascending: false }),
+    // วันออกบูธ → คิดเงินบูธให้พนักงาน
+    supabase.from('booth_trips').select('name, location, trip_date').order('trip_date'),
   ])
 
   const missing = [employees, months, items, advances].find((r) => r.error)?.error
@@ -39,6 +41,7 @@ export default async function PayrollPage() {
           leaveReady={!leaveTypes.error && !leaveRecords.error}
           leaveTypes={(leaveTypes.data ?? []) as LeaveType[]}
           leaveRecords={(leaveRecords.data ?? []) as LeaveRecord[]}
+          boothTrips={(booths.data ?? []) as { name: string | null; location: string | null; trip_date: string }[]}
         />
       )}
     </div>

@@ -7,10 +7,10 @@ import { ChevronLeft, ChevronRight, Plus, Wallet, Users, HandCoins, CalendarOff 
 import { createClient } from '@/lib/supabase/client'
 import { thaiToday } from '@/lib/thaiDate'
 import {
-  baht, defaultItem, monthRange, payout, periodLabel,
+  baht, boothPay, defaultItem, monthRange, payout, periodLabel,
   type Employee, type PayrollItem, type PayrollMonth, type SalaryAdvance,
 } from '@/lib/payroll'
-import MonthCard from './MonthCard'
+import MonthCard, { type BoothDay } from './MonthCard'
 import EmployeesTab from './EmployeesTab'
 import AdvancesTab from './AdvancesTab'
 import LeaveTab from './LeaveTab'
@@ -27,7 +27,7 @@ function nextPeriod(period: string) {
 }
 
 export default function PayrollClient({
-  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords,
+  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords, boothTrips,
 }: {
   employees: Employee[]
   months: PayrollMonth[]
@@ -36,6 +36,7 @@ export default function PayrollClient({
   leaveReady: boolean
   leaveTypes: LeaveType[]
   leaveRecords: LeaveRecord[]
+  boothTrips: { name: string | null; location: string | null; trip_date: string }[]
 }) {
   const router = useRouter()
   const [tab, setTab] = useState<Tab>('payroll')
@@ -43,6 +44,17 @@ export default function PayrollClient({
   const [year, setYear] = useState(() => (months[0] ? Number(months[0].period.slice(0, 4)) : thisYear))
   const [creating, setCreating] = useState(false)
   const [openId, setOpenId] = useState<string | null>(() => months[0]?.id ?? null)
+
+  // วันออกบูธของเดือน (period 'YYYY-MM-01') — รวมหลายรอบในวันเดียวกันเป็นวันเดียว
+  const boothDaysOf = (period: string): BoothDay[] => {
+    const { start, end } = monthRange(period)
+    const map = new Map<string, string[]>()
+    for (const t of boothTrips) {
+      if (t.trip_date < start || t.trip_date >= end) continue
+      map.set(t.trip_date, [...(map.get(t.trip_date) ?? []), t.name || t.location || 'บูธ'])
+    }
+    return [...map.entries()].map(([date, names]) => ({ date, names: [...new Set(names)] }))
+  }
 
   const empById = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees])
   const yearMonths = months.filter((m) => Number(m.period.slice(0, 4)) === year)
@@ -89,19 +101,22 @@ export default function PayrollClient({
       return
     }
     const { start, end } = monthRange(newPeriod)
+    const boothDates = boothDaysOf(newPeriod).map((b) => b.date)
     const rows = activeEmployees.map((emp, i) => {
       const adv = advances
         .filter((a) => a.employee_id === emp.id && a.advance_date >= start && a.advance_date < end)
         .reduce((s, a) => s + Number(a.amount), 0)
       const leaves = leaveRecords.filter((r) => r.employee_id === emp.id && r.leave_date >= start && r.leave_date < end)
-      const base = defaultItem(emp, adv)
+      const booth = emp.booth_staff ? boothPay(emp, boothDates) : null
       return {
         month_id: month.id,
         employee_id: emp.id,
         sort_order: i,
-        ...base,
-        leave_days: leaves.reduce((s, r) => s + Number(r.days), 0),
-        note: leaveNote(leaves, leaveTypes) || null,
+        ...defaultItem(emp, adv, {
+          leave_days: leaves.reduce((s, r) => s + Number(r.days), 0),
+          note: leaveNote(leaves, leaveTypes) || null,
+          ...(booth ? { booth_days: booth.days, booth_pay: booth.pay, booth_detail: booth.detail } : {}),
+        }),
       }
     })
     const { error: itemErr } = await supabase.from('payroll_items').insert(rows)
@@ -210,6 +225,7 @@ export default function PayrollClient({
                   advances={advances}
                   leaveTypes={leaveTypes}
                   leaveRecords={leaveRecords}
+                  boothDays={boothDaysOf(m.period)}
                   open={openId === m.id}
                   onToggle={() => setOpenId(openId === m.id ? null : m.id)}
                 />

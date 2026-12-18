@@ -3,28 +3,42 @@
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
-import { ChevronDown, Check, Save, Trash2, Unlock, UserPlus, X } from 'lucide-react'
+import { ChevronDown, Check, Save, Store, Trash2, Unlock, UserPlus, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { confirmDialog } from '@/lib/confirm'
 import {
-  baht, defaultItem, grossOf, holidayRate, monthRange, netOf, payout, periodLabel, socialSecurityOf,
+  baht, boothPay, daysOffLabel, defaultItem, grossOf, holidayOtRate, holidayRate, monthRange, netOf, otRate,
+  payFor, payout, periodLabel, socialSecurityOf, BOOTH_OT_HOURS,
   type Employee, type PayrollItem, type PayrollItemFields, type PayrollMonth, type SalaryAdvance,
 } from '@/lib/payroll'
 import { lastDay, leaveNote, leaveYear, shortDate, usedByType, type LeaveRecord, type LeaveType } from '@/lib/leave'
 
 const NUM_KEYS = [
   'base_salary', 'diligence', 'ot_hours', 'ot_pay', 'holiday_days', 'holiday_pay',
+  'holiday_ot_hours', 'holiday_ot_pay', 'booth_days', 'booth_pay',
   'other_income', 'other_deduction', 'leave_days', 'social_security', 'advance',
 ] as const
 type NumKey = (typeof NUM_KEYS)[number]
-type Draft = Record<NumKey, string> & { note: string }
+type Draft = Record<NumKey, string> & { note: string; booth_detail: string }
 
 // ช่องที่ทำให้ "รวม" เปลี่ยน → คิดประกันสังคมใหม่ (ถ้าพนักงานคนนั้นหักประกันสังคม)
-const GROSS_KEYS: NumKey[] = ['base_salary', 'diligence', 'ot_pay', 'holiday_pay', 'other_income', 'other_deduction']
+const GROSS_KEYS: NumKey[] = [
+  'base_salary', 'diligence', 'ot_pay', 'holiday_pay', 'holiday_ot_pay', 'booth_pay', 'other_income', 'other_deduction',
+  'ot_hours', 'holiday_days', 'holiday_ot_hours',
+]
+
+/** วันออกบูธของเดือน (หนึ่งวันอาจมีหลายรอบ เช่นเปิดรอบซ้ำ) */
+export interface BoothDay {
+  date: string
+  names: string[]
+}
+
+const fmtRate = (v: number) => baht(Math.round(v * 100) / 100)
 
 const toDraft = (it: PayrollItem): Draft => ({
   ...(Object.fromEntries(NUM_KEYS.map((k) => [k, String(Number(it[k]))])) as Record<NumKey, string>),
   note: it.note ?? '',
+  booth_detail: it.booth_detail ?? '',
 })
 
 const n = (s: string) => {
@@ -35,10 +49,11 @@ const n = (s: string) => {
 const toFields = (d: Draft): PayrollItemFields => ({
   ...(Object.fromEntries(NUM_KEYS.map((k) => [k, n(d[k])])) as Record<NumKey, number>),
   note: d.note.trim() || null,
+  booth_detail: d.booth_detail.trim() || null,
 })
 
 export default function MonthCard({
-  month, items, employees, empById, advances, leaveTypes, leaveRecords, open, onToggle,
+  month, items, employees, empById, advances, leaveTypes, leaveRecords, boothDays, open, onToggle,
 }: {
   month: PayrollMonth
   items: PayrollItem[]
@@ -47,6 +62,7 @@ export default function MonthCard({
   advances: SalaryAdvance[]
   leaveTypes: LeaveType[]
   leaveRecords: LeaveRecord[]
+  boothDays: BoothDay[]
   open: boolean
   onToggle: () => void
 }) {
@@ -58,6 +74,8 @@ export default function MonthCard({
   const [dirty, setDirty] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [addEmp, setAddEmp] = useState('')
+  const [boothPick, setBoothPick] = useState<Set<string>>(() => new Set(boothDays.map((b) => b.date)))
+  const [boothHours, setBoothHours] = useState(String(BOOTH_OT_HOURS))
 
   const { start, end } = monthRange(month.period)
 
@@ -103,16 +121,40 @@ export default function MonthCard({
     setDrafts((prev) => {
       const d = { ...prev[id], [key]: value }
       if (emp) {
-        if (key === 'ot_hours') d.ot_pay = String(Math.round(n(value) * Number(emp.ot_rate) * 100) / 100)
-        if (key === 'holiday_days') d.holiday_pay = String(Math.round(n(value) * holidayRate(emp) * 100) / 100)
-        const grossChanged = GROSS_KEYS.includes(key as NumKey) || key === 'ot_hours' || key === 'holiday_days'
-        if (grossChanged && emp.social_security) {
+        if (key === 'ot_hours') d.ot_pay = String(payFor(n(value), otRate(emp)))
+        if (key === 'holiday_days') d.holiday_pay = String(payFor(n(value), holidayRate(emp)))
+        if (key === 'holiday_ot_hours') d.holiday_ot_pay = String(payFor(n(value), holidayOtRate(emp)))
+        if (GROSS_KEYS.includes(key as NumKey) && emp.social_security) {
           d.social_security = String(socialSecurityOf(emp, grossOf(toFields(d))))
         }
       }
       return { ...prev, [id]: d }
     })
     setDirty((prev) => new Set(prev).add(id))
+  }
+
+  /** คิดเงินออกบูธจากวันที่ติ๊กไว้ ให้ทุกคนที่ตั้งว่า "ไปออกบูธ" (ทับค่าบูธเดิมของเดือนนี้) */
+  function applyBooth() {
+    const dates = boothDays.map((b) => b.date).filter((d) => boothPick.has(d))
+    const hours = n(boothHours)
+    const touched: string[] = []
+    setDrafts((prev) => {
+      const next = { ...prev }
+      for (const it of items) {
+        const emp = empById.get(it.employee_id)
+        if (!emp) continue
+        const cur = next[it.id] ?? toDraft(it)
+        if (!emp.booth_staff && n(cur.booth_pay) === 0) continue
+        const b = emp.booth_staff ? boothPay(emp, dates, hours) : { days: 0, pay: 0, detail: null }
+        const d = { ...cur, booth_days: String(b.days), booth_pay: String(b.pay), booth_detail: b.detail ?? '' }
+        if (emp.social_security) d.social_security = String(socialSecurityOf(emp, grossOf(toFields(d))))
+        next[it.id] = d
+        touched.push(it.id)
+      }
+      return next
+    })
+    setDirty((prev) => new Set([...prev, ...touched]))
+    toast.success(`คิดเงินออกบูธ ${dates.length} วันแล้ว — กดบันทึกเพื่อเก็บ`)
   }
 
   async function saveDirty() {
@@ -210,9 +252,13 @@ export default function MonthCard({
       month_id: month.id,
       employee_id: emp.id,
       sort_order: items.length,
-      ...defaultItem(emp, loggedAdvance.get(emp.id) ?? 0),
-      leave_days: loggedLeave(emp.id),
-      note: leaveNote(monthLeaves(emp.id), leaveTypes) || null,
+      ...defaultItem(emp, loggedAdvance.get(emp.id) ?? 0, {
+        leave_days: loggedLeave(emp.id),
+        note: leaveNote(monthLeaves(emp.id), leaveTypes) || null,
+        ...(emp.booth_staff ? (({ days, pay, detail }) => ({ booth_days: days, booth_pay: pay, booth_detail: detail }))(
+          boothPay(emp, boothDays.map((b) => b.date))
+        ) : {}),
+      }),
     })
     if (error) { toast.error('ไม่สำเร็จ: ' + error.message); return }
     setAddEmp('')
@@ -259,6 +305,8 @@ export default function MonthCard({
                     {has('diligence') && <th className="text-right font-medium py-2 px-2">เบี้ยขยัน</th>}
                     <th className="text-right font-medium py-2 px-2">OT</th>
                     <th className="text-right font-medium py-2 px-2">ทำวันหยุด</th>
+                    {has('holiday_ot_pay') && <th className="text-right font-medium py-2 px-2">OT วันหยุด</th>}
+                    {has('booth_pay') && <th className="text-right font-medium py-2 px-2">ออกบูธ</th>}
                     {(has('other_income') || has('other_deduction')) && <th className="text-right font-medium py-2 px-2">เพิ่ม/หัก</th>}
                     <th className="text-right font-medium py-2 px-2">รวม</th>
                     {has('social_security') && <th className="text-right font-medium py-2 px-2">ประกันสังคม</th>}
@@ -286,6 +334,16 @@ export default function MonthCard({
                         <td className="text-right px-2">
                           {f.holiday_pay ? <>{baht(f.holiday_pay)} <span className="text-[11px] text-gray-400">({f.holiday_days} วัน)</span></> : '-'}
                         </td>
+                        {has('holiday_ot_pay') && (
+                          <td className="text-right px-2">
+                            {f.holiday_ot_pay ? <>{baht(f.holiday_ot_pay)} <span className="text-[11px] text-gray-400">({f.holiday_ot_hours} ชม.)</span></> : '-'}
+                          </td>
+                        )}
+                        {has('booth_pay') && (
+                          <td className="text-right px-2" title={it.booth_detail ?? ''}>
+                            {f.booth_pay ? <>{baht(f.booth_pay)} <span className="text-[11px] text-gray-400">({f.booth_days} วัน)</span></> : '-'}
+                          </td>
+                        )}
                         {(has('other_income') || has('other_deduction')) && (
                           <td className={`text-right px-2 ${other < 0 ? 'text-red-600' : ''}`}>{other ? baht(other) : '-'}</td>
                         )}
@@ -303,6 +361,55 @@ export default function MonthCard({
             </div>
           ) : (
             <div className="space-y-3">
+              {boothDays.length > 0 && (
+                <div className="rounded-lg border border-[#C4865A]/30 bg-[#FDF6EE] p-3">
+                  <p className="flex items-center gap-1.5 text-sm font-semibold text-[#7A4E2D] mb-2">
+                    <Store size={15} /> ออกบูธเดือนนี้ {boothDays.length} วัน
+                  </p>
+                  <div className="flex flex-wrap gap-2 mb-2">
+                    {boothDays.map((b) => (
+                      <label key={b.date} className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-lg px-2.5 py-1 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={boothPick.has(b.date)}
+                          onChange={() => setBoothPick((prev) => {
+                            const next = new Set(prev)
+                            if (next.has(b.date)) next.delete(b.date)
+                            else next.add(b.date)
+                            return next
+                          })}
+                        />
+                        <span>{shortDate(b.date)}</span>
+                        <span className="text-[11px] text-gray-400">{b.names.join(', ')}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="text-gray-600">OT คนละ</span>
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      value={boothHours}
+                      onChange={(e) => setBoothHours(e.target.value)}
+                      className="w-16 border border-gray-200 rounded-lg px-2 py-1 text-right"
+                    />
+                    <span className="text-gray-600">ชม./วัน ·</span>
+                    <span className="text-gray-500">
+                      {items.filter((it) => empById.get(it.employee_id)?.booth_staff).map((it) => name(empById.get(it.employee_id))).join(', ') || 'ยังไม่มีใครตั้งให้ไปออกบูธ'}
+                    </span>
+                    <button
+                      onClick={applyBooth}
+                      className="ml-auto bg-[#C4865A] hover:bg-[#7A4E2D] text-white text-sm font-medium px-3 py-1 rounded-lg"
+                    >
+                      คิดเงินออกบูธ
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1.5">
+                    ตรงวันทำงาน = OT 1.5 เท่า · ตรงวันหยุดประจำสัปดาห์ของคนนั้น = ค่าทำงานวันหยุด +1 เท่า และ OT 3 เท่า ·
+                    เอาติ๊กออกถ้าเป็นรอบทดสอบหรือไม่ได้ไปจริง
+                  </p>
+                </div>
+              )}
               {rows.map(({ it, emp, d }, i) => {
                 const logged = loggedAdvance.get(it.employee_id) ?? 0
                 const leaveLogged = loggedLeave(it.employee_id)
@@ -314,7 +421,7 @@ export default function MonthCard({
                         <p className="font-semibold text-gray-900">{name(emp)}</p>
                         <p className="text-[11px] text-gray-400">
                           {emp?.full_name}
-                          {emp && ` · OT ฿${baht(emp.ot_rate)}/ชม. · วันหยุด ฿${baht(holidayRate(emp))}/วัน`}
+                          {emp && ` · ${daysOffLabel(emp.days_off ?? [])} · OT ฿${fmtRate(otRate(emp))}/ชม. · ทำวันหยุด ฿${fmtRate(holidayRate(emp))}/วัน · OT วันหยุด ฿${fmtRate(holidayOtRate(emp))}/ชม.`}
                           {emp?.social_security && ` · ประกันสังคม ${emp.social_security_rate}%`}
                         </p>
                         {balance && balance.list.length > 0 && (
@@ -339,6 +446,14 @@ export default function MonthCard({
                       <Field label="เงิน OT" value={d.ot_pay} onChange={(v) => change(it.id, 'ot_pay', v)} />
                       <Field label="ทำวันหยุด (วัน)" value={d.holiday_days} onChange={(v) => change(it.id, 'holiday_days', v)} />
                       <Field label="เงินวันหยุด" value={d.holiday_pay} onChange={(v) => change(it.id, 'holiday_pay', v)} />
+                      <Field label="OT ในวันหยุด (ชม.)" value={d.holiday_ot_hours} onChange={(v) => change(it.id, 'holiday_ot_hours', v)} />
+                      <Field label="เงิน OT วันหยุด" value={d.holiday_ot_pay} onChange={(v) => change(it.id, 'holiday_ot_pay', v)} />
+                      <Field
+                        label={`ออกบูธ${n(d.booth_days) ? ` (${n(d.booth_days)} วัน)` : ''}`}
+                        value={d.booth_pay}
+                        onChange={(v) => change(it.id, 'booth_pay', v)}
+                        hint={emp?.booth_staff ? undefined : 'ไม่ได้ตั้งให้ไปออกบูธ'}
+                      />
                       <Field label="เพิ่มอื่นๆ" value={d.other_income} onChange={(v) => change(it.id, 'other_income', v)} />
                       <Field label="หักขาด/หยุดเกิน" value={d.other_deduction} onChange={(v) => change(it.id, 'other_deduction', v)} />
                       <Field
@@ -387,6 +502,9 @@ export default function MonthCard({
                       placeholder="หมายเหตุ เช่น ลา 4, 5 / ชดเชย 9"
                       className="mt-2 w-full border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#C4865A]/40"
                     />
+                    {d.booth_detail && n(d.booth_pay) > 0 && (
+                      <p className="mt-1 text-[11px] text-gray-500">{d.booth_detail}</p>
+                    )}
                   </div>
                 )
               })}

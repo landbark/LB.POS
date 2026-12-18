@@ -1,6 +1,6 @@
 // เงินเดือนพนักงาน — ตรรกะคำนวณใช้ร่วมกันระหว่างหน้าจอกับสคริปต์
 // สูตรตามชีต "LB Salary" ที่เจ้าของทำมือมาตลอด:
-//   รวม  = เงินเดือน + เบี้ยขยัน + เงิน OT + เงินวันหยุด + เพิ่มอื่นๆ − หักอื่นๆ
+//   รวม  = เงินเดือน + เบี้ยขยัน + เงิน OT + เงินวันหยุด + OT วันหยุด + เงินออกบูธ + เพิ่มอื่นๆ − หักอื่นๆ
 //   สุทธิ = รวม − ประกันสังคม − เบิกล่วงหน้า
 // (DB คิด gross/net เป็น generated column สูตรเดียวกัน — แก้ที่หนึ่งต้องแก้อีกที่)
 
@@ -11,8 +11,16 @@ export interface Employee {
   nickname: string | null
   base_salary: number
   diligence_default: number
-  ot_rate: number
+  /** บาท/ชม. OT วันทำงาน — NULL = ตามกฎหมาย (ค่าจ้างต่อชั่วโมง × 1.5) */
+  ot_rate: number | null
+  /** บาท/วัน ทำงานวันหยุด — NULL = เงินเดือน ÷ 30 (+1 เท่าของค่าจ้างรายวัน) */
   holiday_rate: number | null
+  /** บาท/ชม. OT ในวันหยุด — NULL = ค่าจ้างต่อชั่วโมง × 3 */
+  holiday_ot_rate: number | null
+  /** วันหยุดประจำสัปดาห์ 0 = อาทิตย์ … 6 = เสาร์ */
+  days_off: number[]
+  /** ไปออกบูธด้วย */
+  booth_staff: boolean
   social_security: boolean
   social_security_rate: number
   leave_quota: number
@@ -40,6 +48,11 @@ export interface PayrollItem {
   ot_pay: number
   holiday_days: number
   holiday_pay: number
+  holiday_ot_hours: number
+  holiday_ot_pay: number
+  booth_days: number
+  booth_pay: number
+  booth_detail: string | null
   other_income: number
   other_deduction: number
   leave_days: number
@@ -64,19 +77,87 @@ export interface SalaryAdvance {
 export type PayrollItemFields = Pick<
   PayrollItem,
   | 'base_salary' | 'diligence' | 'ot_hours' | 'ot_pay' | 'holiday_days' | 'holiday_pay'
+  | 'holiday_ot_hours' | 'holiday_ot_pay' | 'booth_days' | 'booth_pay' | 'booth_detail'
   | 'other_income' | 'other_deduction' | 'leave_days' | 'social_security' | 'advance' | 'note'
 >
 
 const r2 = (n: number) => Math.round(n * 100) / 100
 
-/** ค่าแรงวันหยุดต่อวัน — ไม่ได้ตั้งไว้ = เงินเดือน ÷ 30 (13,125 → 437.50 ตามชีต ต.ค. 69) */
-export function holidayRate(emp: Pick<Employee, 'holiday_rate' | 'base_salary'>) {
-  return emp.holiday_rate ?? r2(Number(emp.base_salary) / 30)
+// ── อัตราตาม พ.ร.บ.คุ้มครองแรงงาน (พนักงานรายเดือน) ──────────────────────────
+// ค่าจ้างต่อชั่วโมง = เงินเดือน ÷ 30 ÷ 8
+export const OT_MULTIPLIER = 1.5 // OT วันทำงานปกติ
+export const HOLIDAY_OT_MULTIPLIER = 3 // OT ในวันหยุด
+// ทำงานวันหยุดในเวลาปกติ = +1 เท่าของค่าจ้างรายวัน (เงินเดือน ÷ 30) — วันหยุดได้ค่าจ้างอยู่แล้ว
+
+/** ออกบูธปกติไปสองคน + OT คนละ 3 ชม. (แก้ได้ตอนคิดเงินบูธ) */
+export const BOOTH_OT_HOURS = 3
+
+type RateFields = Pick<Employee, 'base_salary' | 'ot_rate' | 'holiday_rate' | 'holiday_ot_rate'>
+
+/** ค่าจ้างต่อชั่วโมง ไม่ปัด (25,000 → 104.1666…) — ปัดตอนคูณเป็นเงินแล้วเท่านั้น */
+export function hourlyWage(emp: Pick<Employee, 'base_salary'>) {
+  return Number(emp.base_salary) / 30 / 8
 }
 
-export function grossOf(f: Pick<PayrollItemFields, 'base_salary' | 'diligence' | 'ot_pay' | 'holiday_pay' | 'other_income' | 'other_deduction'>) {
+/** บาท/ชม. OT วันทำงาน (ไม่ปัด) */
+export function otRate(emp: RateFields) {
+  return emp.ot_rate ?? hourlyWage(emp) * OT_MULTIPLIER
+}
+
+/** บาท/ชม. OT ในวันหยุด (ไม่ปัด) */
+export function holidayOtRate(emp: RateFields) {
+  return emp.holiday_ot_rate ?? hourlyWage(emp) * HOLIDAY_OT_MULTIPLIER
+}
+
+/** ค่าแรงวันหยุดต่อวัน — ไม่ได้ตั้งไว้ = เงินเดือน ÷ 30 (13,125 → 437.50 ตามชีต ต.ค. 69) */
+export function holidayRate(emp: Pick<Employee, 'holiday_rate' | 'base_salary'>) {
+  return emp.holiday_rate ?? Number(emp.base_salary) / 30
+}
+
+/** จำนวน × อัตรา ปัดเป็นสตางค์ (25,000 OT 10 ชม. = 1,562.50 ตามตัวอย่าง FlowAccount) */
+export const payFor = (qty: number, rate: number) => r2(qty * rate)
+
+const DAY_TH = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์']
+export const DAY_SHORT_TH = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส']
+
+/** [0] → 'หยุดทุกวันอาทิตย์' */
+export function daysOffLabel(days: number[]) {
+  if (!days.length) return 'ยังไม่ได้ตั้งวันหยุด'
+  return 'หยุดทุกวัน' + [...days].sort().map((d) => DAY_TH[d]).join(', ')
+}
+
+/** วันในสัปดาห์ของ 'YYYY-MM-DD' (0 = อาทิตย์) — ไม่ขึ้นกับ timezone ของเครื่อง */
+export function weekday(date: string) {
+  return new Date(date + 'T00:00:00Z').getUTCDay()
+}
+
+/**
+ * เงินออกบูธของพนักงานหนึ่งคน
+ * ตรงวันทำงาน = OT × 1.5 · ตรงวันหยุดประจำสัปดาห์ = ค่าแรงวันหยุด (+1 เท่า) + OT × 3
+ */
+export function boothPay(emp: Employee, dates: string[], otHours = BOOTH_OT_HOURS) {
+  let pay = 0
+  const parts: string[] = []
+  for (const date of [...dates].sort()) {
+    const dayOff = (emp.days_off ?? []).includes(weekday(date))
+    const amount = dayOff
+      ? payFor(1, holidayRate(emp)) + payFor(otHours, holidayOtRate(emp))
+      : payFor(otHours, otRate(emp))
+    pay += amount
+    const d = new Date(date + 'T00:00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })
+    parts.push(`${d}${dayOff ? ' (วันหยุด)' : ''} ฿${baht(amount)}`)
+  }
+  return {
+    days: dates.length,
+    pay: r2(pay),
+    detail: dates.length ? `บูธ OT ${otHours} ชม./วัน: ${parts.join(' · ')}` : null,
+  }
+}
+
+export function grossOf(f: Pick<PayrollItemFields, 'base_salary' | 'diligence' | 'ot_pay' | 'holiday_pay' | 'holiday_ot_pay' | 'booth_pay' | 'other_income' | 'other_deduction'>) {
   return r2(
     Number(f.base_salary) + Number(f.diligence) + Number(f.ot_pay) + Number(f.holiday_pay)
+    + Number(f.holiday_ot_pay) + Number(f.booth_pay)
     + Number(f.other_income) - Number(f.other_deduction)
   )
 }
@@ -95,7 +176,12 @@ export function socialSecurityOf(emp: Pick<Employee, 'social_security' | 'social
  * ค่าตั้งต้นของแถวตอนสร้างเดือนใหม่ — ดึงเงินเดือน/เบี้ยขยันจากโปรไฟล์พนักงาน
  * และยอดเบิกล่วงหน้าที่บันทึกไว้ในเดือนนั้น
  */
-export function defaultItem(emp: Employee, advanceTotal: number): PayrollItemFields {
+export function defaultItem(
+  emp: Employee,
+  advanceTotal: number,
+  /** ค่าที่ดึงมาจากที่อื่น (วันลา/เงินบูธ/หมายเหตุ) — ใส่ก่อนคิดประกันสังคม ไม่งั้นประกันสังคมไม่นับเงินบูธ */
+  extra: Partial<PayrollItemFields> = {},
+): PayrollItemFields {
   const f: PayrollItemFields = {
     base_salary: Number(emp.base_salary),
     diligence: Number(emp.diligence_default),
@@ -103,12 +189,18 @@ export function defaultItem(emp: Employee, advanceTotal: number): PayrollItemFie
     ot_pay: 0,
     holiday_days: 0,
     holiday_pay: 0,
+    holiday_ot_hours: 0,
+    holiday_ot_pay: 0,
+    booth_days: 0,
+    booth_pay: 0,
+    booth_detail: null,
     other_income: 0,
     other_deduction: 0,
     leave_days: 0,
     social_security: 0,
     advance: r2(advanceTotal),
     note: null,
+    ...extra,
   }
   f.social_security = socialSecurityOf(emp, grossOf(f))
   return f
