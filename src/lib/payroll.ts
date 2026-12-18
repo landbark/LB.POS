@@ -21,6 +21,8 @@ export interface Employee {
   days_off: number[]
   /** บัญชีล็อกอินของคนนี้ — ใช้ขอลา/ดูสลิปของตัวเองที่หน้า "ของฉัน" */
   profile_id?: string | null
+  /** อีเมลบัญชีของคนนี้ (ตัวเล็ก) — ผูก profile_id ให้เองเมื่อมีบัญชีอีเมลนี้ */
+  login_email?: string | null
   /** ทำงานวันออกบูธ 8 + OT (วันบูธทำงานสองคน: คนนึงไปบูธ คนนึงอยู่ร้าน) */
   booth_staff: boolean
   social_security: boolean

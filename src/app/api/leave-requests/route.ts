@@ -18,14 +18,36 @@ const bad = (message: string, status = 400) => NextResponse.json({ error: messag
 
 type Admin = ReturnType<typeof createAdminClient>
 
+const EMP_COLS = 'id, nickname, full_name, start_date'
+
+/**
+ * พนักงานของบัญชีนี้ — ถ้ายังไม่ผูก แต่เจ้าของใส่อีเมลของบัญชีนี้ไว้ในฟอร์มพนักงาน ผูกให้เลย
+ * (พนักงานใหม่: เจ้าของใส่อีเมล → พนักงานสร้างบัญชี/ล็อกอิน Google → เปิดหน้านี้ครั้งแรกก็ผูกเอง)
+ */
 async function myEmployee(admin: Admin, profileId: string) {
   const { data, error } = await admin
     .from('employees')
-    .select('id, nickname, full_name, start_date')
+    .select(EMP_COLS)
     .eq('profile_id', profileId)
     .eq('active', true)
     .maybeSingle()
-  return { emp: data, error }
+  if (error || data) return { emp: data, error }
+
+  const { data: profile } = await admin.from('profiles').select('email, role').eq('id', profileId).maybeSingle()
+  let email = profile?.email as string | null | undefined
+  if (!email) email = (await admin.auth.admin.getUserById(profileId)).data.user?.email
+  // บัญชีเจ้าของไม่ผูกกับพนักงาน
+  if (!email || profile?.role === 'admin') return { emp: null, error: null }
+
+  const { data: linked } = await admin
+    .from('employees')
+    .update({ profile_id: profileId })
+    .eq('login_email', email.trim().toLowerCase())
+    .is('profile_id', null)
+    .eq('active', true)
+    .select(EMP_COLS)
+    .maybeSingle()
+  return { emp: linked, error: null }
 }
 
 export async function GET() {

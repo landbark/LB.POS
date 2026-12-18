@@ -16,7 +16,7 @@ import { thaiToday } from '@/lib/thaiDate'
 const empty = {
   full_name: '', nickname: '', national_id: '', base_salary: '', diligence_default: '0',
   ot_rate: '', holiday_rate: '', holiday_ot_rate: '', social_security: true, social_security_rate: '5',
-  days_off: [0] as number[], booth_staff: false, profile_id: '',
+  days_off: [0] as number[], booth_staff: false, login_email: '',
   start_date: '', active: true, note: '',
 }
 type Form = typeof empty
@@ -58,7 +58,7 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
       holiday_ot_rate: optRate(e.holiday_ot_rate),
       days_off: e.days_off ?? [],
       booth_staff: e.booth_staff,
-      profile_id: e.profile_id ?? '',
+      login_email: e.login_email ?? profiles.find((p) => p.id === e.profile_id)?.email ?? '',
       social_security: e.social_security,
       social_security_rate: String(Number(e.social_security_rate)),
       start_date: e.start_date ?? '',
@@ -73,6 +73,11 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
     if (!Number.isFinite(salary) || salary < 0) { toast.error('ใส่เงินเดือน'); return }
     if (form.days_off.length === 0) { toast.error('เลือกวันหยุดประจำสัปดาห์อย่างน้อย 1 วัน'); return }
     const num = (s: string, d = 0) => (Number.isFinite(parseFloat(s)) ? parseFloat(s) : d)
+    // อีเมล → บัญชี: มีบัญชีอีเมลนี้แล้วผูกเลย ยังไม่มีก็เก็บอีเมลไว้ ผูกตอนเขาเปิดหน้า "ของฉัน" ครั้งแรก
+    const loginEmail = form.login_email.trim().toLowerCase()
+    if (loginEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginEmail)) { toast.error('อีเมลไม่ถูกต้อง'); return }
+    const account = loginEmail ? profiles.find((p) => p.email?.toLowerCase() === loginEmail) : undefined
+    if (account?.role === 'admin') { toast.error('อีเมลนี้เป็นบัญชีเจ้าของร้าน ผูกกับพนักงานไม่ได้'); return }
     const payload = {
       full_name: form.full_name.trim(),
       nickname: form.nickname.trim() || null,
@@ -84,7 +89,8 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
       holiday_ot_rate: form.holiday_ot_rate.trim() === '' ? null : num(form.holiday_ot_rate),
       days_off: [...form.days_off].sort(),
       booth_staff: form.booth_staff,
-      profile_id: form.profile_id || null,
+      login_email: loginEmail || null,
+      profile_id: account?.id ?? null,
       social_security: form.social_security,
       social_security_rate: num(form.social_security_rate, 5),
       start_date: form.start_date || null,
@@ -99,7 +105,7 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
       : await supabase.from('employees').update(payload).eq('id', editing!)
     setSaving(false)
     if (error) {
-      toast.error(error.code === '23505' ? 'บัญชีนี้ผูกกับพนักงานคนอื่นอยู่แล้ว' : 'บันทึกไม่สำเร็จ: ' + error.message)
+      toast.error(error.code === '23505' ? 'อีเมล/บัญชีนี้ผูกกับพนักงานคนอื่นอยู่แล้ว' : 'บันทึกไม่สำเร็จ: ' + error.message)
       return
     }
     toast.success(editing === 'new' ? 'เพิ่มพนักงานแล้ว' : 'แก้ไขแล้ว — มีผลกับเดือนที่สร้างใหม่ เดือนเก่าไม่เปลี่ยน')
@@ -193,20 +199,25 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
         <L label="วันเริ่มงาน" hint="รอบวันลารีเซตทุกวันครบรอบนี้">
           <input className={inputClass} type="date" value={form.start_date} onChange={(e) => set('start_date', e.target.value)} />
         </L>
-        <L label="บัญชีล็อกอิน" hint="ใช้ขอลา/ดูสลิปของตัวเองที่เมนู &quot;ลา / เงินเดือนของฉัน&quot;">
-          <select className={inputClass} value={form.profile_id} onChange={(e) => set('profile_id', e.target.value)}>
-            <option value="">— ไม่ผูก —</option>
-            {profiles
-              .filter((p) => p.active && p.role !== 'admin')
-              .map((p) => {
-                const taken = employees.find((x) => x.profile_id === p.id && x.id !== editing)
-                return (
-                  <option key={p.id} value={p.id} disabled={!!taken}>
-                    {p.name || p.email}{p.email && p.name ? ` (${p.email})` : ''}{taken ? ` — ผูกกับ${taken.nickname || taken.full_name}แล้ว` : ''}
-                  </option>
-                )
-              })}
-          </select>
+        <L
+          label="อีเมลที่ใช้ล็อกอิน"
+          hint={(() => {
+            const email = form.login_email.trim().toLowerCase()
+            if (!email) return 'ใส่แล้วระบบผูกบัญชีให้เอง — ใช้ขอลา/ดูสลิปที่เมนู "ลา / เงินเดือนของฉัน"'
+            const p = profiles.find((x) => x.email?.toLowerCase() === email)
+            if (!p) return 'ยังไม่มีบัญชีอีเมลนี้ — ผูกเองตอนเขาล็อกอินแล้วเปิดเมนู "ลา / เงินเดือนของฉัน" ครั้งแรก'
+            if (p.role === 'admin') return '⚠️ อีเมลนี้เป็นบัญชีเจ้าของร้าน'
+            return `✓ ผูกกับบัญชี ${p.name ?? email}${p.active ? '' : ' (บัญชียังรออนุมัติ)'}`
+          })()}
+        >
+          <input
+            className={inputClass}
+            type="email"
+            autoCapitalize="none"
+            value={form.login_email}
+            onChange={(e) => set('login_email', e.target.value)}
+            placeholder="name@gmail.com"
+          />
         </L>
         <L label="สถานะ">
           <label className="flex items-center gap-1.5 text-sm py-2">
@@ -269,7 +280,7 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
                     <p className="text-[11px] text-gray-400">
                       {e.profile_id
                         ? `บัญชี: ${profiles.find((p) => p.id === e.profile_id)?.name ?? '—'}`
-                        : e.active ? 'ยังไม่ผูกบัญชีล็อกอิน' : ''}
+                        : e.login_email ? 'รอเขาล็อกอินครั้งแรก' : e.active ? 'ยังไม่ใส่อีเมลล็อกอิน' : ''}
                     </p>
                   </td>
                   <td className="px-4 py-3">
