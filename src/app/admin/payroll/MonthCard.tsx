@@ -133,7 +133,7 @@ export default function MonthCard({
     setDirty((prev) => new Set(prev).add(id))
   }
 
-  /** คิดเงินออกบูธจากวันที่ติ๊กไว้ ให้ทุกคนที่ตั้งว่า "ไปออกบูธ" (ทับค่าบูธเดิมของเดือนนี้) */
+  /** คิดเงินออกบูธจากวันที่ติ๊กไว้ ให้ทุกคนที่ตั้งว่า "ทำงานวันออกบูธ" (คนไปบูธ + คนอยู่ร้าน) (ทับค่าบูธเดิมของเดือนนี้) */
   function applyBooth() {
     const dates = boothDays.map((b) => b.date).filter((d) => boothPick.has(d))
     const hours = n(boothHours)
@@ -395,7 +395,7 @@ export default function MonthCard({
                     />
                     <span className="text-gray-600">ชม./วัน ·</span>
                     <span className="text-gray-500">
-                      {items.filter((it) => empById.get(it.employee_id)?.booth_staff).map((it) => name(empById.get(it.employee_id))).join(', ') || 'ยังไม่มีใครตั้งให้ไปออกบูธ'}
+                      {items.filter((it) => empById.get(it.employee_id)?.booth_staff).map((it) => name(empById.get(it.employee_id))).join(', ') || 'ยังไม่มีใครตั้งให้ทำงานวันออกบูธ'}
                     </span>
                     <button
                       onClick={applyBooth}
@@ -405,6 +405,7 @@ export default function MonthCard({
                     </button>
                   </div>
                   <p className="text-[11px] text-gray-500 mt-1.5">
+                    วันออกบูธทำงานสองคน (คนนึงไปบูธ คนนึงอยู่ร้าน) คนละ 8 + OT ·
                     ตรงวันทำงาน = OT 1.5 เท่า · ตรงวันหยุดประจำสัปดาห์ของคนนั้น = ค่าทำงานวันหยุด +1 เท่า และ OT 3 เท่า ·
                     เอาติ๊กออกถ้าเป็นรอบทดสอบหรือไม่ได้ไปจริง
                   </p>
@@ -449,10 +450,10 @@ export default function MonthCard({
                       <Field label="OT ในวันหยุด (ชม.)" value={d.holiday_ot_hours} onChange={(v) => change(it.id, 'holiday_ot_hours', v)} />
                       <Field label="เงิน OT วันหยุด" value={d.holiday_ot_pay} onChange={(v) => change(it.id, 'holiday_ot_pay', v)} />
                       <Field
-                        label={`ออกบูธ${n(d.booth_days) ? ` (${n(d.booth_days)} วัน)` : ''}`}
+                        label={`เงินวันออกบูธ${n(d.booth_days) ? ` (${n(d.booth_days)} วัน)` : ''}`}
                         value={d.booth_pay}
                         onChange={(v) => change(it.id, 'booth_pay', v)}
-                        hint={emp?.booth_staff ? undefined : 'ไม่ได้ตั้งให้ไปออกบูธ'}
+                        hint={emp?.booth_staff ? undefined : 'ไม่ได้ตั้งให้ทำงานวันออกบูธ'}
                       />
                       <Field label="เพิ่มอื่นๆ" value={d.other_income} onChange={(v) => change(it.id, 'other_income', v)} />
                       <Field label="หักขาด/หยุดเกิน" value={d.other_deduction} onChange={(v) => change(it.id, 'other_deduction', v)} />

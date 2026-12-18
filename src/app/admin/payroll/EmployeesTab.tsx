@@ -134,10 +134,10 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
             ))}
           </div>
         </L>
-        <L label="ออกบูธ">
+        <L label="วันออกบูธ">
           <label className="flex items-center gap-1.5 text-sm py-2">
             <input type="checkbox" checked={form.booth_staff} onChange={(e) => set('booth_staff', e.target.checked)} />
-            ไปออกบูธด้วย (คิดเงินบูธให้)
+            ทำงานวันออกบูธ 8+3 ชม. (ไปบูธหรืออยู่ร้าน)
           </label>
         </L>
         <div className="sm:col-span-2 lg:col-span-4 rounded-lg bg-[#FDF6EE] px-3 py-2 text-[11px] text-gray-600">
@@ -252,7 +252,7 @@ export default function EmployeesTab({ employees }: { employees: Employee[] }) {
                   <td className="px-4 py-3 text-right font-medium">{baht(e.base_salary)}</td>
                   <td className="px-4 py-3">
                     <p className={e.days_off?.length ? 'text-gray-700' : 'text-red-600'}>{daysOffLabel(e.days_off ?? [])}</p>
-                    {e.booth_staff && <p className="text-[11px] text-[#C4865A]">ไปออกบูธ</p>}
+                    {e.booth_staff && <p className="text-[11px] text-[#C4865A]">ทำงานวันออกบูธ</p>}
                   </td>
                   <td className="px-4 py-3 text-right">
                     {fmtRate(otRate(e))}

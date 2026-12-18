@@ -19,7 +19,7 @@ export interface Employee {
   holiday_ot_rate: number | null
   /** วันหยุดประจำสัปดาห์ 0 = อาทิตย์ … 6 = เสาร์ */
   days_off: number[]
-  /** ไปออกบูธด้วย */
+  /** ทำงานวันออกบูธ 8 + OT (วันบูธทำงานสองคน: คนนึงไปบูธ คนนึงอยู่ร้าน) */
   booth_staff: boolean
   social_security: boolean
   social_security_rate: number
@@ -89,7 +89,7 @@ export const OT_MULTIPLIER = 1.5 // OT วันทำงานปกติ
 export const HOLIDAY_OT_MULTIPLIER = 3 // OT ในวันหยุด
 // ทำงานวันหยุดในเวลาปกติ = +1 เท่าของค่าจ้างรายวัน (เงินเดือน ÷ 30) — วันหยุดได้ค่าจ้างอยู่แล้ว
 
-/** ออกบูธปกติไปสองคน + OT คนละ 3 ชม. (แก้ได้ตอนคิดเงินบูธ) */
+/** วันออกบูธทำงานสองคน (คนนึงไปบูธ คนนึงอยู่ร้าน) คนละ 8 + OT 3 ชม. (แก้ได้ตอนคิดเงินบูธ) */
 export const BOOTH_OT_HOURS = 3
 
 type RateFields = Pick<Employee, 'base_salary' | 'ot_rate' | 'holiday_rate' | 'holiday_ot_rate'>
@@ -150,7 +150,7 @@ export function boothPay(emp: Employee, dates: string[], otHours = BOOTH_OT_HOUR
   return {
     days: dates.length,
     pay: r2(pay),
-    detail: dates.length ? `บูธ OT ${otHours} ชม./วัน: ${parts.join(' · ')}` : null,
+    detail: dates.length ? `วันออกบูธ 8+${otHours} ชม.: ${parts.join(' · ')}` : null,
   }
 }
 
