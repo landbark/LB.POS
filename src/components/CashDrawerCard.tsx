@@ -12,8 +12,12 @@ const INSTALL_COMMAND = 'irm https://pos.landbark.app/drawer/install.txt | iex'
  *
  * ต้องกดทดสอบผ่านก่อนถึงจะเปิดใช้ เพราะครั้งแรก Chrome จะถามขออนุญาตต่อกับโปรแกรมในเครื่อง
  * ให้ถามตรงนี้ ดีกว่าไปโผล่ตอนแคชเชียร์กำลังทอนเงินลูกค้า
+ *
+ * ปุ่มทดสอบเปิดลิ้นชักได้โดยไม่มีบิลและไม่มีบันทึก — หลังเปิดใช้แล้วให้เห็นเฉพาะเจ้าของ
+ * พนักงานเห็นแค่ "ทดสอบและเปิดใช้" ตอนเครื่องยังไม่ได้เปิดใช้ (เผื่อค่าหายไปจะได้ตั้งเองได้)
+ * และปิดใช้ไม่ได้ ไม่งั้นปิดแล้วเปิดใหม่ก็เปิดลิ้นชักได้อีก
  */
-export default function CashDrawerCard() {
+export default function CashDrawerCard({ isOwner }: { isOwner: boolean }) {
   const enabled = useSyncExternalStore(subscribeDrawer, isDrawerEnabled, () => false)
   const [testing, setTesting] = useState(false)
 
@@ -79,23 +83,29 @@ export default function CashDrawerCard() {
           </ol>
         )}
 
-        <div className="flex gap-2">
-          <button
-            onClick={test}
-            disabled={testing}
-            className="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-black disabled:opacity-50"
-          >
-            {testing ? 'กำลังทดสอบ…' : enabled ? 'ทดสอบ' : 'ทดสอบและเปิดใช้'}
-          </button>
-          {enabled && (
+        {enabled && !isOwner && (
+          <p className="text-xs text-gray-400">ทดสอบหรือปิดใช้ได้เฉพาะบัญชีเจ้าของร้าน</p>
+        )}
+
+        {(isOwner || !enabled) && (
+          <div className="flex gap-2">
             <button
-              onClick={() => setDrawerEnabled(false)}
-              className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              onClick={test}
+              disabled={testing}
+              className="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white hover:bg-black disabled:opacity-50"
             >
-              ปิดใช้ในเครื่องนี้
+              {testing ? 'กำลังทดสอบ…' : enabled ? 'ทดสอบ' : 'ทดสอบและเปิดใช้'}
             </button>
-          )}
-        </div>
+            {enabled && (
+              <button
+                onClick={() => setDrawerEnabled(false)}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                ปิดใช้ในเครื่องนี้
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </details>
   )

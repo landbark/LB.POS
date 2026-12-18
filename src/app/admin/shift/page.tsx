@@ -69,7 +69,7 @@ export default async function ShiftPage() {
         transferAccounts={store?.transfer_accounts ?? null}
         storeName={store?.name ?? ''}
       />
-      <CashDrawerCard />
+      <CashDrawerCard isOwner={profile?.role === 'admin'} />
     </>
   )
 }
