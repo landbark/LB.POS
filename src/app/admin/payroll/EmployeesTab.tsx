@@ -1,0 +1,237 @@
+'use client'
+
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import toast from 'react-hot-toast'
+import { Check, Edit, Plus, X } from 'lucide-react'
+import { createClient } from '@/lib/supabase/client'
+import { baht, holidayRate, type Employee } from '@/lib/payroll'
+
+const empty = {
+  full_name: '', nickname: '', national_id: '', base_salary: '', diligence_default: '0',
+  ot_rate: '50', holiday_rate: '', social_security: true, social_security_rate: '5',
+  leave_quota: '20', start_date: '', active: true, note: '',
+}
+type Form = typeof empty
+
+const inputClass =
+  'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#C4865A]/40'
+
+export default function EmployeesTab({ employees }: { employees: Employee[] }) {
+  const router = useRouter()
+  const [editing, setEditing] = useState<string | 'new' | null>(null)
+  const [form, setForm] = useState<Form>(empty)
+  const [saving, setSaving] = useState(false)
+
+  const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((p) => ({ ...p, [k]: v }))
+
+  function startEdit(e: Employee) {
+    setEditing(e.id)
+    setForm({
+      full_name: e.full_name,
+      nickname: e.nickname ?? '',
+      national_id: e.national_id ?? '',
+      base_salary: String(Number(e.base_salary)),
+      diligence_default: String(Number(e.diligence_default)),
+      ot_rate: String(Number(e.ot_rate)),
+      holiday_rate: e.holiday_rate === null ? '' : String(Number(e.holiday_rate)),
+      social_security: e.social_security,
+      social_security_rate: String(Number(e.social_security_rate)),
+      leave_quota: String(Number(e.leave_quota)),
+      start_date: e.start_date ?? '',
+      active: e.active,
+      note: e.note ?? '',
+    })
+  }
+
+  async function save() {
+    if (!form.full_name.trim()) { toast.error('ใส่ชื่อ-นามสกุล'); return }
+    const salary = parseFloat(form.base_salary)
+    if (!Number.isFinite(salary) || salary < 0) { toast.error('ใส่เงินเดือน'); return }
+    const num = (s: string, d = 0) => (Number.isFinite(parseFloat(s)) ? parseFloat(s) : d)
+    const payload = {
+      full_name: form.full_name.trim(),
+      nickname: form.nickname.trim() || null,
+      national_id: form.national_id.replace(/\D/g, '') || null,
+      base_salary: salary,
+      diligence_default: num(form.diligence_default),
+      ot_rate: num(form.ot_rate, 50),
+      holiday_rate: form.holiday_rate.trim() === '' ? null : num(form.holiday_rate),
+      social_security: form.social_security,
+      social_security_rate: num(form.social_security_rate, 5),
+      leave_quota: num(form.leave_quota, 20),
+      start_date: form.start_date || null,
+      active: form.active,
+      note: form.note.trim() || null,
+      updated_at: new Date().toISOString(),
+    }
+    setSaving(true)
+    const supabase = createClient()
+    const { error } = editing === 'new'
+      ? await supabase.from('employees').insert({ ...payload, sort_order: employees.length })
+      : await supabase.from('employees').update(payload).eq('id', editing!)
+    setSaving(false)
+    if (error) { toast.error('บันทึกไม่สำเร็จ: ' + error.message); return }
+    toast.success(editing === 'new' ? 'เพิ่มพนักงานแล้ว' : 'แก้ไขแล้ว — มีผลกับเดือนที่สร้างใหม่ เดือนเก่าไม่เปลี่ยน')
+    setEditing(null)
+    router.refresh()
+  }
+
+  const formCard = (
+    <div className="bg-white rounded-xl border border-[#C4865A]/40 shadow-sm p-4 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <L label="ชื่อ-นามสกุล *" className="sm:col-span-2">
+          <input className={inputClass} value={form.full_name} onChange={(e) => set('full_name', e.target.value)} placeholder="นางสาว..." />
+        </L>
+        <L label="ชื่อเล่น">
+          <input className={inputClass} value={form.nickname} onChange={(e) => set('nickname', e.target.value)} />
+        </L>
+        <L label="เลขประจำตัวประชาชน">
+          <input className={inputClass} inputMode="numeric" value={form.national_id} onChange={(e) => set('national_id', e.target.value)} />
+        </L>
+        <L label="เงินเดือน *">
+          <input className={inputClass} type="number" inputMode="decimal" value={form.base_salary} onChange={(e) => set('base_salary', e.target.value)} />
+        </L>
+        <L label="เบี้ยขยัน (ตั้งต้นทุกเดือน)">
+          <input className={inputClass} type="number" inputMode="decimal" value={form.diligence_default} onChange={(e) => set('diligence_default', e.target.value)} />
+        </L>
+        <L label="OT บาท/ชั่วโมง">
+          <input className={inputClass} type="number" inputMode="decimal" value={form.ot_rate} onChange={(e) => set('ot_rate', e.target.value)} />
+        </L>
+        <L label="ทำวันหยุด บาท/วัน" hint="เว้นว่าง = เงินเดือน ÷ 30">
+          <input
+            className={inputClass}
+            type="number"
+            inputMode="decimal"
+            value={form.holiday_rate}
+            onChange={(e) => set('holiday_rate', e.target.value)}
+            placeholder={form.base_salary ? baht(Math.round((parseFloat(form.base_salary) / 30) * 100) / 100) : ''}
+          />
+        </L>
+        <L label="ประกันสังคม">
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1.5 text-sm">
+              <input type="checkbox" checked={form.social_security} onChange={(e) => set('social_security', e.target.checked)} />
+              หัก
+            </label>
+            {form.social_security && (
+              <>
+                <input
+                  className={inputClass + ' w-20'}
+                  type="number"
+                  inputMode="decimal"
+                  value={form.social_security_rate}
+                  onChange={(e) => set('social_security_rate', e.target.value)}
+                />
+                <span className="text-sm text-gray-500">%</span>
+              </>
+            )}
+          </div>
+        </L>
+        <L label="วันลาต่อปี">
+          <input className={inputClass} type="number" inputMode="decimal" value={form.leave_quota} onChange={(e) => set('leave_quota', e.target.value)} />
+        </L>
+        <L label="เริ่มงาน">
+          <input className={inputClass} type="date" value={form.start_date} onChange={(e) => set('start_date', e.target.value)} />
+        </L>
+        <L label="สถานะ">
+          <label className="flex items-center gap-1.5 text-sm py-2">
+            <input type="checkbox" checked={form.active} onChange={(e) => set('active', e.target.checked)} />
+            ยังทำงานอยู่
+          </label>
+        </L>
+        <L label="หมายเหตุ" className="sm:col-span-2 lg:col-span-4">
+          <input className={inputClass} value={form.note} onChange={(e) => set('note', e.target.value)} />
+        </L>
+      </div>
+      <div className="flex gap-2 mt-3">
+        <button onClick={save} disabled={saving} className="flex items-center gap-1.5 bg-[#C4865A] hover:bg-[#7A4E2D] disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg">
+          <Check size={14} /> {saving ? 'บันทึก...' : 'บันทึก'}
+        </button>
+        <button onClick={() => setEditing(null)} className="flex items-center gap-1.5 border border-gray-300 text-gray-600 text-sm px-4 py-2 rounded-lg">
+          <X size={14} /> ยกเลิก
+        </button>
+      </div>
+    </div>
+  )
+
+  return (
+    <div>
+      {editing === null && (
+        <button
+          onClick={() => { setEditing('new'); setForm(empty) }}
+          className="flex items-center gap-2 bg-[#C4865A] hover:bg-[#7A4E2D] text-white text-sm font-medium px-4 py-2 rounded-lg mb-4"
+        >
+          <Plus size={16} /> เพิ่มพนักงาน
+        </button>
+      )}
+      {editing === 'new' && formCard}
+
+      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-x-auto">
+        <table className="w-full text-sm whitespace-nowrap">
+          <thead className="bg-gray-50 border-b border-gray-100 text-xs text-gray-500">
+            <tr>
+              <th className="text-left font-medium px-4 py-3">พนักงาน</th>
+              <th className="text-left font-medium px-4 py-3">เลขประจำตัว</th>
+              <th className="text-right font-medium px-4 py-3">เงินเดือน</th>
+              <th className="text-right font-medium px-4 py-3">OT/ชม.</th>
+              <th className="text-right font-medium px-4 py-3">วันหยุด/วัน</th>
+              <th className="text-left font-medium px-4 py-3">ประกันสังคม</th>
+              <th className="text-left font-medium px-4 py-3">สถานะ</th>
+              <th className="px-4 py-3"></th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-50">
+            {employees.map((e) =>
+              editing === e.id ? (
+                <tr key={e.id}><td colSpan={8} className="p-3">{formCard}</td></tr>
+              ) : (
+                <tr key={e.id} className={e.active ? '' : 'opacity-50'}>
+                  <td className="px-4 py-3">
+                    <p className="font-medium text-gray-900">{e.nickname || e.full_name}</p>
+                    {e.nickname && <p className="text-[11px] text-gray-400">{e.full_name}</p>}
+                  </td>
+                  <td className="px-4 py-3 text-gray-500 font-mono text-xs">{e.national_id ?? '-'}</td>
+                  <td className="px-4 py-3 text-right font-medium">{baht(e.base_salary)}</td>
+                  <td className="px-4 py-3 text-right">{baht(e.ot_rate)}</td>
+                  <td className="px-4 py-3 text-right">
+                    {baht(holidayRate(e))}
+                    {e.holiday_rate === null && <span className="text-[11px] text-gray-400"> (÷30)</span>}
+                  </td>
+                  <td className="px-4 py-3">{e.social_security ? `${e.social_security_rate}%` : '-'}</td>
+                  <td className="px-4 py-3">
+                    <span className={`text-xs px-2 py-0.5 rounded-full ${e.active ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+                      {e.active ? 'ทำงานอยู่' : 'ออกแล้ว'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <button onClick={() => startEdit(e)} className="p-1.5 text-gray-400 hover:text-[#7A4E2D]" aria-label="แก้ไข">
+                      <Edit size={15} />
+                    </button>
+                  </td>
+                </tr>
+              )
+            )}
+            {employees.length === 0 && (
+              <tr><td colSpan={8} className="px-4 py-10 text-center text-gray-400">ยังไม่มีพนักงาน</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-gray-400 mt-2">
+        แก้เงินเดือน/อัตรา OT มีผลกับเดือนที่สร้างใหม่เท่านั้น — เดือนเก่าเก็บตัวเลขที่จ่ายจริงไว้ ·
+        พนักงานที่ออกแล้วให้เอาติ๊ก &quot;ยังทำงานอยู่&quot; ออก (ประวัติเงินเดือนยังอยู่)
+      </p>
+    </div>
+  )
+}
+
+function L({ label, hint, className = '', children }: { label: string; hint?: string; className?: string; children: React.ReactNode }) {
+  return (
+    <div className={className}>
+      <label className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
+      {children}
+      {hint && <p className="text-[11px] text-gray-400 mt-0.5">{hint}</p>}
+    </div>
+  )
+}

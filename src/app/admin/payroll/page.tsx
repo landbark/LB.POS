@@ -1,0 +1,39 @@
+import { createClient } from '@/lib/supabase/server'
+import PayrollClient from './PayrollClient'
+import type { Employee, PayrollItem, PayrollMonth, SalaryAdvance } from '@/lib/payroll'
+
+// เจ้าของร้านเท่านั้น — proxy.ts กันหน้า และ RLS ของทั้ง 4 ตารางเป็น is_admin() อีกชั้น
+export default async function PayrollPage() {
+  const supabase = await createClient()
+
+  // ข้อมูลน้อย (ไม่กี่คน × 12 เดือนต่อปี) ดึงมาทั้งหมดแล้วกรองปีฝั่งหน้าจอ
+  const [employees, months, items, advances] = await Promise.all([
+    supabase.from('employees').select('*').order('active', { ascending: false }).order('sort_order').order('created_at'),
+    supabase.from('payroll_months').select('*').order('period', { ascending: false }),
+    supabase.from('payroll_items').select('*, updated_at').order('sort_order'),
+    supabase.from('salary_advances').select('*').order('advance_date', { ascending: false }).order('created_at', { ascending: false }),
+  ])
+
+  const missing = [employees, months, items, advances].find((r) => r.error)?.error
+
+  return (
+    <div>
+      <h1 className="text-2xl font-bold text-gray-900 mb-1">เงินเดือนพนักงาน</h1>
+      <p className="text-sm text-gray-500 mb-6">
+        ทำเงินเดือนรายเดือน บันทึกเบิกล่วงหน้า และดูย้อนหลังทั้งปี — เห็นเฉพาะเจ้าของร้าน
+      </p>
+      {missing ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          ยังไม่ได้รัน <code>supabase-migration-payroll.sql</code> ใน Supabase SQL Editor ({missing.message})
+        </div>
+      ) : (
+        <PayrollClient
+          employees={(employees.data ?? []) as Employee[]}
+          months={(months.data ?? []) as PayrollMonth[]}
+          items={(items.data ?? []) as (PayrollItem & { updated_at: string })[]}
+          advances={(advances.data ?? []) as SalaryAdvance[]}
+        />
+      )}
+    </div>
+  )
+}
