@@ -12,6 +12,7 @@ import {
 } from '@/lib/payroll'
 import MonthCard, { type BoothDay } from './MonthCard'
 import EmployeesTab, { type StaffProfile } from './EmployeesTab'
+import type { Separation } from '@/lib/separation'
 import AdvancesTab from './AdvancesTab'
 import LeaveTab from './LeaveTab'
 import { leaveNote, type LeaveRecord, type LeaveRequest, type LeaveType } from '@/lib/leave'
@@ -27,7 +28,7 @@ function nextPeriod(period: string) {
 }
 
 export default function PayrollClient({
-  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords, leaveRequests, boothTrips, initialTab, profiles,
+  employees, months, items, advances, leaveReady, leaveTypes, leaveRecords, leaveRequests, boothTrips, initialTab, profiles, separations,
 }: {
   employees: Employee[]
   months: PayrollMonth[]
@@ -39,6 +40,7 @@ export default function PayrollClient({
   leaveRequests: LeaveRequest[]
   initialTab?: 'leave'
   profiles: StaffProfile[]
+  separations: Separation[]
   boothTrips: { name: string | null; location: string | null; trip_date: string }[]
 }) {
   const router = useRouter()
@@ -83,7 +85,8 @@ export default function PayrollClient({
   // ทำเงินเดือนเดือนถัดไป: ต่อจากเดือนล่าสุดที่มี ไม่มีเลยก็เดือนนี้
   const latest = months[0]?.period
   const newPeriod = latest ? nextPeriod(latest) : thaiToday().slice(0, 7) + '-01'
-  const activeEmployees = employees.filter((e) => e.active)
+  // คนที่ลาออก/เลิกจ้าง ยังทำเงินเดือนให้ถึงเดือนที่มีวันสุดท้าย
+  const activeEmployees = employees.filter((e) => e.active || (!!e.end_date && e.end_date >= newPeriod))
 
   async function createMonth() {
     if (activeEmployees.length === 0) {
@@ -157,7 +160,9 @@ export default function PayrollClient({
         {tabBtn('employees', 'พนักงาน', Users)}
       </div>
 
-      {tab === 'employees' && <EmployeesTab employees={employees} profiles={profiles} />}
+      {tab === 'employees' && (
+        <EmployeesTab employees={employees} profiles={profiles} separations={separations} leaveTypes={leaveTypes} leaveRecords={leaveRecords} />
+      )}
 
       {tab === 'leave' && (
         leaveReady ? (

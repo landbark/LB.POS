@@ -4,6 +4,7 @@ import PrintToolbar from '@/components/PrintToolbar'
 import { bahtText } from '@/lib/bahtText'
 import { baht, daysOffLabel, type Employee } from '@/lib/payroll'
 import { leaveYear, quotaFor, type LeaveType } from '@/lib/leave'
+import { BLANK, formatNationalId, HR_PRINT_CSS, longDate } from '@/lib/hrDoc'
 
 interface Store {
   name: string
@@ -15,21 +16,6 @@ interface Store {
 // ขึ้นเงินเดือนเมื่อครบ 1 ปี ตามผลการปฏิบัติงาน
 const RAISE_MIN = 0.05
 const RAISE_MAX = 0.1
-
-const BLANK = '…………………………………………'
-
-/** '2026-10-01' → '1 ตุลาคม 2569' */
-function longDate(date: string | null) {
-  if (!date) return BLANK
-  return new Date(date + 'T00:00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric' })
-}
-
-/** 1234567890123 → 1-2345-67890-12-3 */
-function formatNationalId(id: string | null) {
-  const d = (id ?? '').replace(/\D/g, '')
-  if (d.length !== 13) return id || BLANK
-  return `${d[0]}-${d.slice(1, 5)}-${d.slice(5, 10)}-${d.slice(10, 12)}-${d[12]}`
-}
 
 export default function ContractView({
   employee: e, store, employerName, leaveTypes,
@@ -74,14 +60,7 @@ export default function ContractView({
 
   return (
     <div className="min-h-screen bg-gray-100 print:bg-white">
-      <style>{`
-        @page { size: A4; margin: 18mm 20mm; }
-        @media print {
-          .no-print { display: none !important; }
-          body { background: white !important; }
-        }
-        .contract [contenteditable]:focus { outline: 2px dashed #C4865A55; outline-offset: 4px; }
-      `}</style>
+      <style>{HR_PRINT_CSS}</style>
 
       <PrintToolbar
         fileName={`LB_สัญญาจ้าง_${e.nickname || e.full_name}`}
@@ -100,7 +79,7 @@ export default function ContractView({
 
       <div className="flex justify-center py-6 print:py-0">
         <article
-          className="contract bg-white shadow-lg print:shadow-none px-12 py-10 print:p-0 text-gray-900"
+          className="hr-doc bg-white shadow-lg print:shadow-none px-12 py-10 print:p-0 text-gray-900"
           style={{ width: '760px', maxWidth: '100%', fontSize: '14.5px', lineHeight: 1.75 }}
         >
           <div contentEditable suppressContentEditableWarning>

@@ -1,15 +1,17 @@
 'use client'
 
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
-import { Check, Edit, FileText, Plus, X } from 'lucide-react'
+import { Award, Check, Edit, FileText, LogOut, Plus, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import {
   baht, daysOffLabel, holidayOtRate, holidayRate, otRate, DAY_SHORT_TH, HOLIDAY_OT_MULTIPLIER, OT_MULTIPLIER,
   type Employee,
 } from '@/lib/payroll'
-import { serviceLength, shortDate } from '@/lib/leave'
+import { serviceLength, shortDate, type LeaveRecord, type LeaveType } from '@/lib/leave'
+import { KIND_LABEL, type Separation } from '@/lib/separation'
+import SeparationPanel from './SeparationPanel'
 import { thaiToday } from '@/lib/thaiDate'
 
 // ช่องอัตราเว้นว่าง = คิดตาม พ.ร.บ.คุ้มครองแรงงานอัตโนมัติ (ดู src/lib/payroll.ts)
@@ -36,7 +38,17 @@ export interface StaffProfile {
   active: boolean
 }
 
-export default function EmployeesTab({ employees, profiles }: { employees: Employee[]; profiles: StaffProfile[] }) {
+export default function EmployeesTab({
+  employees, profiles, separations, leaveTypes, leaveRecords,
+}: {
+  employees: Employee[]
+  profiles: StaffProfile[]
+  separations: Separation[]
+  leaveTypes: LeaveType[]
+  leaveRecords: LeaveRecord[]
+}) {
+  // เปิดแผงลาออก/เลิกจ้างของใคร
+  const [separating, setSeparating] = useState<string | null>(null)
   const router = useRouter()
   const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [form, setForm] = useState<Form>(empty)
@@ -283,7 +295,8 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
               editing === e.id ? (
                 <tr key={e.id}><td colSpan={10} className="p-3">{formCard}</td></tr>
               ) : (
-                <tr key={e.id} className={e.active ? '' : 'opacity-50'}>
+                <Fragment key={e.id}>
+                <tr className={e.active || (e.end_date && e.end_date >= today) ? '' : 'opacity-50'}>
                   <td className="px-4 py-3">
                     <p className="font-medium text-gray-900">{e.nickname || e.full_name}</p>
                     {e.nickname && <p className="text-[11px] text-gray-400">{e.full_name}</p>}
@@ -324,6 +337,14 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
                     <span className={`text-xs px-2 py-0.5 rounded-full ${e.active ? 'bg-green-50 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                       {e.active ? 'ทำงานอยู่' : 'ออกแล้ว'}
                     </span>
+                    {e.end_date && (
+                      <p className="text-[11px] text-gray-500 mt-1">
+                        {(() => {
+                          const sep = separations.find((x) => x.employee_id === e.id)
+                          return `${sep ? KIND_LABEL[sep.kind] + ' · ' : ''}${e.end_date >= today ? 'ทำงานถึง' : 'วันสุดท้าย'} ${shortDate(e.end_date)}`
+                        })()}
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
                     <a
@@ -335,11 +356,41 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
                     >
                       <FileText size={15} /> สัญญา
                     </a>
+                    <a
+                      href={`/print/hr/${e.id}?doc=certificate`}
+                      target="_blank"
+                      rel="noopener"
+                      className="inline-flex items-center gap-1 p-1.5 text-xs text-gray-400 hover:text-[#7A4E2D]"
+                      title="หนังสือรับรองการทำงาน"
+                    >
+                      <Award size={15} /> รับรองงาน
+                    </a>
+                    <button
+                      onClick={() => setSeparating(separating === e.id ? null : e.id)}
+                      className="inline-flex items-center gap-1 p-1.5 text-xs text-gray-400 hover:text-[#7A4E2D]"
+                      title="ลาออก / เลิกจ้าง"
+                    >
+                      <LogOut size={15} /> {(() => { const sep = separations.find((x) => x.employee_id === e.id); return sep ? KIND_LABEL[sep.kind] : 'ลาออก/เลิกจ้าง' })()}
+                    </button>
                     <button onClick={() => startEdit(e)} className="p-1.5 text-gray-400 hover:text-[#7A4E2D]" aria-label="แก้ไข">
                       <Edit size={15} />
                     </button>
                   </td>
                 </tr>
+                {separating === e.id && (
+                  <tr>
+                    <td colSpan={10} className="p-3">
+                      <SeparationPanel
+                        employee={e}
+                        separation={separations.find((x) => x.employee_id === e.id) ?? null}
+                        leaveTypes={leaveTypes}
+                        approvedLeave={leaveRecords}
+                        onClose={() => setSeparating(null)}
+                      />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               )
             )}
             {employees.length === 0 && (

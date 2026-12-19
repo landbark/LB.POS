@@ -32,6 +32,8 @@ export interface Employee {
   social_security_rate: number
   leave_quota: number
   start_date: string | null
+  /** วันสุดท้ายที่ทำงาน (ลาออก/เลิกจ้าง) */
+  end_date?: string | null
   active: boolean
   sort_order: number
   note: string | null

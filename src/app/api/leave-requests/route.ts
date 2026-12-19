@@ -29,7 +29,8 @@ async function myEmployee(admin: Admin, profileId: string) {
     .from('employees')
     .select(EMP_COLS)
     .eq('profile_id', profileId)
-    .eq('active', true)
+    // ลาออก/เลิกจ้างแล้วยังเข้าได้จนถึงวันสุดท้ายที่ทำงาน
+    .or(`active.eq.true,end_date.gte.${thaiToday()}`)
     .maybeSingle()
   if (error || data) return { emp: data, error }
 
