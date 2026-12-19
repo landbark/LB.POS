@@ -19,7 +19,8 @@ function candidates(p: PurchaseDocStatus, unlinked: Unlinked[]) {
   if (!p.supplier) return []
   const opened = new Date(p.created_at).getTime()
   return unlinked
-    .filter((d) => d.supplier_id === p.supplier!.id)
+    // เอกสารประกอบตามใบหลักไปเอง ไม่ต้องเสนอแยก
+    .filter((d) => d.supplier_id === p.supplier!.id && d.status !== 'attached')
     .filter((d) => {
       const t = new Date(`${d.transaction_date}T00:00:00+07:00`).getTime()
       return t >= opened - 10 * DAY && t <= opened + 45 * DAY

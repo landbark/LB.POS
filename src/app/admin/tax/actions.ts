@@ -105,6 +105,17 @@ function clean(input: Partial<TransactionInput>) {
   return out
 }
 
+// เอกสารประกอบ (เช่น ใบเสร็จที่ตามมา) ผูกใบนำเข้าเดียวกับใบหลักเสมอ — ไม่งั้นใบนำเข้าไม่ติ๊ก "ใบเสร็จ"
+async function syncAttached(supabase: Awaited<ReturnType<typeof db>>, id: string, input: { purchase_id?: string | null }) {
+  if (!('purchase_id' in input)) return
+  const { error } = await supabase
+    .from('tax_transactions')
+    .update({ purchase_id: input.purchase_id || null })
+    .eq('duplicate_of', id)
+    .eq('status', 'attached')
+  if (error) throw new Error(error.message)
+}
+
 export async function createTransaction(input: TransactionInput) {
   const supabase = await db()
   const { error } = await supabase.from('tax_transactions').insert({
@@ -121,6 +132,7 @@ export async function updateTransaction(id: string, input: Partial<TransactionIn
   const supabase = await db()
   const { error } = await supabase.from('tax_transactions').update(clean(input)).eq('id', id)
   if (error) throw new Error(error.message)
+  await syncAttached(supabase, id, input)
   revalidateTax()
 }
 
@@ -132,6 +144,7 @@ export async function confirmTransaction(id: string, input: Partial<TransactionI
     .update({ ...clean(input), status: 'confirmed', confirmed_at: new Date().toISOString() })
     .eq('id', id)
   if (error) throw new Error(error.message)
+  await syncAttached(supabase, id, input)
   revalidateTax()
 
   const { data: next } = await supabase
@@ -483,5 +496,6 @@ export async function linkDocument(transactionId: string, purchaseId: string | n
   const supabase = await db()
   const { error } = await supabase.from('tax_transactions').update({ purchase_id: purchaseId }).eq('id', transactionId)
   if (error) throw new Error(error.message)
+  await syncAttached(supabase, transactionId, { purchase_id: purchaseId })
   revalidateTax()
 }
