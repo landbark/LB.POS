@@ -1,0 +1,21 @@
+import { getMonthlyIncome } from '../actions'
+import MonthlyIncomeForm from '../MonthlyIncomeForm'
+import YearTabs, { parseYear } from '../YearTabs'
+
+export default async function TaxIncomePage({ searchParams }: { searchParams: Promise<{ year?: string }> }) {
+  const year = parseYear((await searchParams).year)
+  const monthly = await getMonthlyIncome(year)
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold text-gray-900">ยอดขายรายเดือน</h2>
+        <YearTabs base="/admin/tax/income" year={year} />
+      </div>
+      <p className="text-xs text-gray-500">
+        ยอดขายรวมแต่ละเดือนแยกตามช่องทาง — กรอกเอง หรือส่งรูปรายงาน POSPOS เข้าบอทให้กรอก 4 ช่องแรกให้ (Shopee กรอกเองเสมอ)
+        ยอดนี้ใช้เป็นรายได้ในหน้าสรุปภาษี
+      </p>
+      <MonthlyIncomeForm key={year} year={year} initial={monthly} />
+    </div>
+  )
+}

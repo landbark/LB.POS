@@ -1,0 +1,105 @@
+// ภาษีร้าน (เดิมคือแอป petshop-tax) — ชนิดข้อมูลและค่าคงที่
+// ไฟล์นี้ต้องไม่มี 'use client' — server component อ่านค่าคงที่จากไฟล์ client จะได้ proxy ไม่ใช่ค่าจริง
+
+export type TaxTransactionType = 'income' | 'expense'
+export type TaxTransactionSource = 'manual' | 'telegram'
+// 'duplicate' = บอทบันทึกแล้วแต่ยอด+วันที่ชนกับรายการเดิม พักไว้ให้เจ้าของตัดสินก่อน ยังไม่นับเป็นรายจ่าย
+export type TaxTransactionStatus = 'pending' | 'confirmed' | 'duplicate'
+
+export interface TaxTransaction {
+  id: string
+  type: TaxTransactionType
+  amount: number
+  vendor: string | null
+  transaction_date: string
+  category: string | null
+  description: string | null
+  receipt_image_url: string | null
+  source: TaxTransactionSource
+  status: TaxTransactionStatus
+  ai_raw: Record<string, unknown> | null
+  telegram_message_id: number | null
+  duplicate_of: string | null
+  created_at: string
+  confirmed_at: string | null
+}
+
+/** คอลัมน์ที่หน้าเว็บใช้ (ไม่ดึง items/ai_raw ที่ใหญ่และไม่ได้แสดงแล้ว) */
+export const TAX_TX_COLUMNS =
+  'id, type, amount, vendor, transaction_date, category, description, receipt_image_url, source, status, telegram_message_id, duplicate_of, created_at, confirmed_at'
+
+export interface TaxSettings {
+  id: number
+  deduction_method: 'flat60' | 'actual'
+  personal_allowance: number
+  other_deductions: number
+  updated_at: string
+}
+
+// shopee_amount กรอกเองเท่านั้น — บอทอ่านรายงาน POSPOS เขียนแค่ 4 ช่องแรกตามชื่อคอลัมน์
+export const PAYMENT_METHODS = [
+  { key: 'cash_amount', label: 'เงินสด' },
+  { key: 'transfer_amount', label: 'เงินโอน' },
+  { key: 'qr_amount', label: 'คิวอาร์/พร้อมเพย์' },
+  { key: 'credit_amount', label: 'บัตรเครดิต' },
+  { key: 'shopee_amount', label: 'Shopee' },
+] as const
+
+export type PaymentMethodKey = (typeof PAYMENT_METHODS)[number]['key']
+
+export type MonthlyIncome = {
+  year: number
+  month: number
+} & Record<PaymentMethodKey, number>
+
+export interface MonthlySalary {
+  year: number
+  month: number
+  amount: number
+}
+
+export interface VendorSummary {
+  vendor: string
+  total: number
+  count: number
+}
+
+export const EXPENSE_CATEGORIES = [
+  'สต๊อกสินค้า/อาหารสัตว์',
+  'ค่าเช่าร้าน',
+  'ค่าน้ำค่าไฟ',
+  'เงินเดือนพนักงาน',
+  'ค่าขนส่ง/logistics',
+  'ค่าการตลาด/โฆษณา',
+  'ค่าอุปกรณ์/ซ่อมแซม',
+  'อื่นๆ',
+] as const
+
+export const INCOME_CATEGORIES = [
+  'ขายสินค้า',
+  'ค่าบริการ (อาบน้ำ/ตัดขน/ฝากเลี้ยง)',
+  'อื่นๆ',
+] as const
+
+export const NO_VENDOR = '(ไม่ระบุบริษัท)'
+
+export const MONTH_NAMES = [
+  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม',
+]
+
+export function formatBaht(n: number, decimals: 0 | 2 = 0) {
+  return Number(n).toLocaleString('th-TH', { minimumFractionDigits: decimals, maximumFractionDigits: 2 })
+}
+
+/** วันที่เอกสารที่ดูผิดปกติ — ปี พ.ศ. ที่ไม่ได้แปลง / อนาคต / เก่าเกินไป ต้องให้คนตรวจก่อนยืนยัน */
+export function suspiciousDate(isoDate: string, reference = new Date()): string | null {
+  const d = new Date(`${isoDate}T00:00:00+07:00`)
+  if (Number.isNaN(d.getTime())) return 'อ่านวันที่ไม่ออก'
+  const year = d.getFullYear()
+  if (year > 2400) return `ปี ${year} น่าจะเป็นปี พ.ศ. ที่ยังไม่ได้แปลงเป็น ค.ศ.`
+  const days = (d.getTime() - reference.getTime()) / 86_400_000
+  if (days > 7) return 'วันที่อยู่ในอนาคต'
+  if (days < -400) return 'วันที่เก่ากว่า 1 ปี'
+  return null
+}

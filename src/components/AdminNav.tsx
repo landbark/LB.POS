@@ -37,6 +37,7 @@ import {
   Gift,
   Banknote,
   CalendarOff,
+  Receipt,
 } from 'lucide-react'
 import { isVet } from '@/lib/roles'
 import NotificationBell from '@/components/NotificationBell'
@@ -72,6 +73,7 @@ const navItems = [
   { href: '/admin/daily', label: 'สรุปรายวัน', icon: CalendarDays, adminOnly: false, vetHidden: true, vetPlus: true },
   { href: '/admin/reports', label: 'รายงาน', icon: BarChart2, adminOnly: true, vetPlus: true },
   { href: '/admin/payroll', label: 'เงินเดือนพนักงาน', icon: Banknote, adminOnly: true },
+  { href: '/admin/tax', label: 'ภาษี / ใบเสร็จซื้อ', icon: Receipt, adminOnly: true },
   { href: '/admin/notifications', label: 'แจ้งเตือน Telegram', icon: Bell, adminOnly: false },
   { href: '/admin/settings', label: 'ตั้งค่า', icon: Settings, adminOnly: true },
   { href: '/admin/me', label: 'ลา / เงินเดือนของฉัน', icon: CalendarOff, adminOnly: false, vetHidden: true },
