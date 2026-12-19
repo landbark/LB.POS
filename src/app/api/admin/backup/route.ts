@@ -47,24 +47,53 @@ async function dumpTable(admin: Supa, table: string): Promise<unknown[] | null> 
   }
 }
 
-async function addBucket(admin: Supa, zip: JSZip, bucket: string): Promise<number> {
-  let saved = 0
+/** รายชื่อไฟล์ทั้งหมดในบัคเก็ต ไล่ลงทุกโฟลเดอร์ */
+async function listBucket(admin: Supa, bucket: string): Promise<string[]> {
+  const paths: string[] = []
 
   const walk = async (prefix: string) => {
-    const { data } = await admin.storage.from(bucket).list(prefix, { limit: PAGE })
-    for (const entry of data ?? []) {
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name
-      // id เป็น null แปลว่าเป็นโฟลเดอร์
-      if (entry.id === null) { await walk(path); continue }
-
-      const { data: file } = await admin.storage.from(bucket).download(path)
-      if (!file) continue
-      zip.file(`storage/${bucket}/${path}`, await file.arrayBuffer())
-      saved += 1
+    for (let offset = 0; ; offset += PAGE) {
+      const { data } = await admin.storage.from(bucket).list(prefix, { limit: PAGE, offset })
+      for (const entry of data ?? []) {
+        const path = prefix ? `${prefix}/${entry.name}` : entry.name
+        // id เป็น null แปลว่าเป็นโฟลเดอร์
+        if (entry.id === null) await walk(path)
+        else paths.push(path)
+      }
+      if (!data || data.length < PAGE) return
     }
   }
 
   await walk('')
+  return paths
+}
+
+/**
+ * โหลดไฟล์จากทุกบัคเก็ตพร้อมกันทีละ FILE_CONCURRENCY ไฟล์
+ * (เดิมโหลดทีละไฟล์ 140 รูปกินเวลาเกือบ 2 นาที เพราะแต่ละไฟล์ต้องรอเดินทางไป-กลับ Supabase)
+ *
+ * รูปเก็บลง zip แบบ STORE ไม่บีบซ้ำ — jpg/png/webp บีบมาแล้ว บีบอีกรอบได้แค่เปลือง CPU
+ */
+const FILE_CONCURRENCY = 6 // Workers เปิด connection ขาออกพร้อมกันได้ 6 เส้น เกินนี้ก็ต้องรอคิวอยู่ดี
+
+async function addStorage(admin: Supa, zip: JSZip): Promise<number> {
+  const jobs = (await Promise.all(
+    BUCKETS.map(async (bucket) => (await listBucket(admin, bucket)).map((path) => ({ bucket, path })))
+  )).flat()
+
+  let saved = 0
+  let next = 0
+  const worker = async () => {
+    while (next < jobs.length) {
+      const { bucket, path } = jobs[next++]
+      const { data: file } = await admin.storage.from(bucket).download(path)
+      if (!file) continue
+      zip.file(`storage/${bucket}/${path}`, await file.arrayBuffer(), { compression: 'STORE' })
+      saved += 1
+    }
+  }
+
+  await Promise.all(Array.from({ length: FILE_CONCURRENCY }, worker))
   return saved
 }
 
@@ -97,8 +126,7 @@ export async function GET(request: NextRequest) {
     }))
   }
 
-  let totalFiles = 0
-  for (const bucket of BUCKETS) totalFiles += await addBucket(db, zip, bucket)
+  const totalFiles = await addStorage(db, zip)
 
   const createdAt = new Date().toISOString()
   zip.file('_summary.json', JSON.stringify({

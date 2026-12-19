@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Download, ShieldCheck, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -22,6 +22,14 @@ const fmtSize = (bytes: number) =>
 export default function BackupSection() {
   const [busy, setBusy] = useState(false)
   const [lastRun, setLastRun] = useState<string | null>(null)
+
+  // ปิดแท็บกลางคันจะเหลือไฟล์เปล่า 0 ไบต์ในที่เก็บ — ให้เบราว์เซอร์ถามก่อน
+  useEffect(() => {
+    if (!busy) return
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [busy])
 
   async function download() {
     const stamp = new Date().toLocaleString('sv', { timeZone: 'Asia/Bangkok' })
@@ -106,6 +114,13 @@ export default function BackupSection() {
         {busy ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
         {busy ? 'กำลังรวบรวมข้อมูล...' : 'สำรองข้อมูลตอนนี้'}
       </button>
+
+      {busy && (
+        <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 mt-3">
+          ใช้เวลาสักครู่ — อย่าปิดหรือเปลี่ยนหน้านี้จนกว่าจะขึ้นว่าเสร็จ
+          ไม่งั้นจะได้ไฟล์เปล่า 0 ไบต์
+        </p>
+      )}
 
       {lastRun && (
         <p className="text-xs text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2 mt-3">
