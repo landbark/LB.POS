@@ -7,11 +7,6 @@ const nextConfig: NextConfig = {
     // ร้านนี้ deploy เองด้วยมือ ไม่มี bot คอยอัปให้ บรรทัดนี้คือตัวเดียวที่จะมาบอก
     agentUpgrade: 'security',
   },
-  // standalone = ก้อนเล็กที่สุดที่รันเองได้ ไม่ต้องมี node_modules ทั้งกอง — ใช้ตอน build เป็น Docker image
-  // เปิดเฉพาะตอน build ใน Docker (ดู Dockerfile) ไม่งั้นปล่อยให้ Vercel build แบบเดิม
-  // ระหว่างย้ายร้านยังขายของผ่าน Vercel อยู่ ห้ามให้ไฟล์นี้ไปเปลี่ยนพฤติกรรมฝั่งนั้น
-  output: process.env.DOCKER_BUILD ? 'standalone' : undefined,
-
   async headers() {
     return [
       {
