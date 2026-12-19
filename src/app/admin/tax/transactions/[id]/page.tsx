@@ -1,3 +1,4 @@
+import DetachButton from '../../DetachButton'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { getTransaction, getSuppliers } from '../../actions'
@@ -51,7 +52,7 @@ export default async function TaxTransactionPage({
         <Link href={returnTo ?? '/admin/tax/transactions'} className="text-sm font-medium text-gray-500 hover:text-gray-900">← กลับ</Link>
       </div>
       {transaction.status === 'attached' && (
-        <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+        <div className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
           เอกสารประกอบ — ไม่นับเป็นรายจ่ายซ้ำ
           {mainDoc && (
             <>
@@ -61,7 +62,8 @@ export default async function TaxTransactionPage({
               </Link>
             </>
           )}
-        </p>
+          <DetachButton id={transaction.id} />
+        </div>
       )}
       {similar && (
         <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">

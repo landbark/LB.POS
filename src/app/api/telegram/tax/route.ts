@@ -90,7 +90,7 @@ function addDays(iso: string, days: number) {
 async function findDuplicate(amount: number, date: string, vendor: string) {
   const { data, error } = await createAdminClient()
     .from('tax_transactions')
-    .select('id, vendor, amount, transaction_date')
+    .select('id, vendor, amount, transaction_date, document_types, purchase_id')
     .eq('type', 'expense')
     .eq('amount', amount)
     .in('status', ['pending', 'confirmed'])
@@ -117,7 +117,7 @@ type PurchaseMatch = {
   purchase_number: string
   total_cost: number
   /** เอกสารเดิมของใบนำเข้านี้ที่ยอดเท่ากัน = น่าจะเป็นเอกสารอีกใบของบิลเดียวกัน (เช่น ใบเสร็จที่ตามมา) */
-  sameAmountDoc: { id: string; amount: number; transaction_date: string } | null
+  sameAmountDoc: { id: string; amount: number; transaction_date: string; document_types: string[]; purchase_id: string } | null
   how: 'po_number' | 'amount'
 }
 
@@ -126,15 +126,15 @@ const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(5, b * 0.02)
 // หาใบนำเข้าของเอกสารนี้: 1) เลข PO บนเอกสาร (เชื่อได้) 2) บริษัทเดียวกัน + ยอดใกล้เคียง ช่วงวันใกล้กัน มีใบเดียวเท่านั้น
 async function matchPurchase(x: Extraction, supplierId: string | null, date: string, amount: number): Promise<PurchaseMatch | null> {
   const admin = createAdminClient()
-  const select = 'id, purchase_number, total_cost, created_at, tax_transactions(id, amount, transaction_date, status)'
-  type Row = { id: string; purchase_number: string; total_cost: number; created_at: string; tax_transactions: { id: string; amount: number; transaction_date: string; status: string }[] }
+  const select = 'id, purchase_number, total_cost, created_at, tax_transactions(id, amount, transaction_date, status, document_types)'
+  type Row = { id: string; purchase_number: string; total_cost: number; created_at: string; tax_transactions: { id: string; amount: number; transaction_date: string; status: string; document_types: string[] }[] }
   const finish = (p: Row, how: PurchaseMatch['how']): PurchaseMatch => {
     const docs = (p.tax_transactions ?? []).filter((d) => d.status === 'pending' || d.status === 'confirmed')
     return {
       id: p.id,
       purchase_number: p.purchase_number,
       total_cost: Number(p.total_cost),
-      sameAmountDoc: docs.find((d) => Math.abs(Number(d.amount) - amount) <= 1) ?? null,
+      sameAmountDoc: ((d) => (d ? { ...d, purchase_id: p.id } : null))(docs.find((d) => Math.abs(Number(d.amount) - amount) <= 1)),
       how,
     }
   }
@@ -190,7 +190,16 @@ async function handlePurchase(chatId: number, messageId: number, firstImage: Ima
   const purchase = await matchPurchase(x, supplier?.id ?? null, date, x.amount)
   // ใบนำเข้าเดียวกัน ยอดเท่ากัน = เอกสารอีกใบของบิลเดิม (วันที่ต่างได้ เช่น ใบเสร็จออกตอนจ่ายเงิน) — พักไว้ ไม่นับซ้ำ
   const poDup = !sameDateDup && purchase?.sameAmountDoc ? purchase.sameAmountDoc : null
-  const duplicate = sameDateDup ?? (poDup ? { ...poDup, vendor: supplier?.name ?? null } : null)
+  const match = sameDateDup ?? (poDup ? { ...poDup, vendor: supplier?.name ?? null } : null)
+  // ชนิดเอกสารไม่ทับกันเลย (เช่น ใบเดิม = ใบกำกับภาษี/ใบส่งของ ใบนี้ = ใบเสร็จ) = อีกใบของชุดเดียวกัน
+  // เก็บเป็นเอกสารประกอบเลย ไม่นับยอดซ้ำ · ถ้าทับกัน (ถ่ายใบเดิมซ้ำ) ค่อยพักไว้ให้ตรวจ
+  const realTypes = (t: string[]) => t.filter((v) => v !== 'other' && v !== 'quotation')
+  const companion = match
+    && realTypes(x.document_types).length > 0
+    && realTypes(match.document_types ?? []).length > 0
+    && !realTypes(x.document_types).some((t) => (match.document_types ?? []).includes(t))
+    ? match : null
+  const duplicate = companion ? null : match
   const receiptPath = await uploadReceipt(firstImage)
 
   const { error } = await createAdminClient().from('tax_transactions').insert({
@@ -198,14 +207,14 @@ async function handlePurchase(chatId: number, messageId: number, firstImage: Ima
     amount: x.amount,
     vendor: x.vendor.trim() || null,
     supplier_id: supplier?.id ?? null,
-    purchase_id: purchase?.id ?? null,
+    purchase_id: companion?.purchase_id ?? purchase?.id ?? null,
     document_types: x.document_types,
     transaction_date: date,
     category: x.category || null,
     receipt_image_url: receiptPath,
     source: 'telegram',
-    status: duplicate ? 'duplicate' : 'pending',
-    duplicate_of: duplicate?.id ?? near?.id ?? null,
+    status: companion ? 'attached' : duplicate ? 'duplicate' : 'pending',
+    duplicate_of: companion?.id ?? duplicate?.id ?? near?.id ?? null,
     ai_raw: { ...x, model: TAX_MODEL() },
     telegram_message_id: messageId,
   })
@@ -220,6 +229,17 @@ async function handlePurchase(chatId: number, messageId: number, firstImage: Ima
   const poLine = purchase
     ? `ใบนำเข้า: ${purchase.purchase_number} (฿${purchase.total_cost})${purchase.how === 'po_number' ? ' — จากเลขบนเอกสาร' : ' — จับจากยอด เช็กอีกที'}\n`
     : 'ใบนำเข้า: ยังไม่ผูก — เลือกตอนตรวจใน POS\n'
+
+  if (companion) {
+    await sendMessage(chatId,
+      `📎 ${docTypes} ของบิลที่บันทึกไว้แล้ว — เก็บเป็นเอกสารประกอบ ไม่นับยอดซ้ำ\n\n`
+      + `บิลเดิม: ฿${companion.amount} · ${companion.vendor || supplier?.name || '-'} · ${companion.transaction_date}\n`
+      + `เอกสารของบิลเดิม: ${((companion.document_types ?? []) as string[]).map((t) => DOCUMENT_TYPE_LABEL[t as keyof typeof DOCUMENT_TYPE_LABEL] ?? t).join(' / ') || '-'}\n`
+      + poLine
+      + 'ถ้าไม่ใช่บิลเดียวกัน เปิดใบนี้ใน POS แล้วกด "นับเป็นรายการแยก"'
+      + (notes ? `\n${notes}` : ''))
+    return
+  }
 
   if (duplicate) {
     await sendMessage(chatId,

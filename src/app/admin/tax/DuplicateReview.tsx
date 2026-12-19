@@ -85,8 +85,12 @@ export default function DuplicateReview({ transaction, original, receiptUrl, ori
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-orange-200 bg-orange-50 p-3 text-sm text-orange-900">
-        ยอดเงินและวันที่ตรงกับรายการที่บันทึกไว้แล้ว อาจเป็นเอกสารของการซื้อครั้งเดียวกัน หรือคนละรายการที่ยอดบังเอิญเท่ากัน —
-        ถ้าเป็นชุดเดียวกัน กด &ldquo;เก็บใบนี้&rdquo; ใต้ใบที่ชัดกว่า ถ้าเป็นคนละรายการ กดปุ่มด้านล่าง
+        ยอดเงินและวันที่ตรงกับรายการที่บันทึกไว้แล้ว เลือกตามที่เป็น:
+        <ul className="mt-1 list-disc pl-5 space-y-0.5">
+          <li>ใบเดียวกันถ่ายซ้ำ → กด &ldquo;เก็บใบนี้&rdquo; ใต้รูปที่ชัดกว่า</li>
+          <li>คนละใบของบิลเดียวกัน (เช่น ใบเสร็จ กับ ใบกำกับภาษี) → ปุ่มสีน้ำตาลเข้ม &ldquo;ชุดเดียวกัน — เก็บไว้ทั้งสองใบ&rdquo;</li>
+          <li>คนละรายการ ยอดบังเอิญเท่ากัน → ปุ่ม &ldquo;คนละรายการ&rdquo;</li>
+        </ul>
         <div className="mt-1 text-xs text-orange-800/80">ยังไม่ถูกนับเป็นรายจ่ายจนกว่าจะเลือก</div>
       </div>
 
