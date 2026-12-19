@@ -3,7 +3,7 @@
 import { Fragment, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
-import { Award, Check, Edit, FileText, LogOut, Plus, X } from 'lucide-react'
+import { Award, Check, ChevronDown, Edit, FileText, LogOut, Plus, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import {
   baht, daysOffLabel, holidayOtRate, holidayRate, otRate, DAY_SHORT_TH, HOLIDAY_OT_MULTIPLIER, OT_MULTIPLIER,
@@ -49,6 +49,15 @@ export default function EmployeesTab({
 }) {
   // เปิดแผงลาออก/เลิกจ้างของใคร
   const [separating, setSeparating] = useState<string | null>(null)
+  // เมนู "เอกสาร" ของแถว — วางแบบ fixed ไม่งั้นโดนกล่องตาราง (overflow-x-auto) ตัดขอบ
+  const [menu, setMenu] = useState<{ id: string; top?: number; bottom?: number; right: number } | null>(null)
+  function openMenu(id: string, el: HTMLElement) {
+    if (menu?.id === id) { setMenu(null); return }
+    const r = el.getBoundingClientRect()
+    const right = window.innerWidth - r.right
+    // ใกล้ขอบล่างจอ → เปิดขึ้นข้างบน
+    setMenu(r.bottom + 150 > window.innerHeight ? { id, bottom: window.innerHeight - r.top + 4, right } : { id, top: r.bottom + 4, right })
+  }
   const router = useRouter()
   const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [form, setForm] = useState<Form>(empty)
@@ -274,6 +283,36 @@ export default function EmployeesTab({
       )}
       {editing === 'new' && formCard}
 
+      {menu && (() => {
+        const e = employees.find((x) => x.id === menu.id)
+        if (!e) return null
+        const sep = separations.find((x) => x.employee_id === e.id)
+        const item = 'flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-[#FDF6EE] text-left'
+        return (
+          <>
+            {/* คลิก/เลื่อนนอกเมนู = ปิด */}
+            <div className="fixed inset-0 z-40" onClick={() => setMenu(null)} onWheel={() => setMenu(null)} />
+            <div
+              role="menu"
+              className="fixed z-50 w-56 rounded-lg border border-gray-100 bg-white py-1 shadow-lg"
+              style={{ top: menu.top, bottom: menu.bottom, right: menu.right }}
+            >
+              <a href={`/print/contract/${e.id}`} target="_blank" rel="noopener" className={item} onClick={() => setMenu(null)}>
+                <FileText size={15} className="text-gray-400" /> สัญญาจ้าง
+              </a>
+              <a href={`/print/hr/${e.id}?doc=certificate`} target="_blank" rel="noopener" className={item} onClick={() => setMenu(null)}>
+                <Award size={15} className="text-gray-400" /> หนังสือรับรองการทำงาน
+              </a>
+              <button
+                className={item}
+                onClick={() => { setSeparating(separating === e.id ? null : e.id); setMenu(null) }}
+              >
+                <LogOut size={15} className="text-gray-400" /> {sep ? `ดู/แก้การ${KIND_LABEL[sep.kind]}` : 'ลาออก / เลิกจ้าง'}
+              </button>
+            </div>
+          </>
+        )
+      })()}
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-x-auto">
         <table className="w-full text-sm whitespace-nowrap">
           <thead className="bg-gray-50 border-b border-gray-100 text-xs text-gray-500">
@@ -347,30 +386,12 @@ export default function EmployeesTab({
                     )}
                   </td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
-                    <a
-                      href={`/print/contract/${e.id}`}
-                      target="_blank"
-                      rel="noopener"
-                      className="inline-flex items-center gap-1 p-1.5 text-xs text-gray-400 hover:text-[#7A4E2D]"
-                      title="ใบสัญญาจ้าง"
-                    >
-                      <FileText size={15} /> สัญญา
-                    </a>
-                    <a
-                      href={`/print/hr/${e.id}?doc=certificate`}
-                      target="_blank"
-                      rel="noopener"
-                      className="inline-flex items-center gap-1 p-1.5 text-xs text-gray-400 hover:text-[#7A4E2D]"
-                      title="หนังสือรับรองการทำงาน"
-                    >
-                      <Award size={15} /> รับรองงาน
-                    </a>
                     <button
-                      onClick={() => setSeparating(separating === e.id ? null : e.id)}
-                      className="inline-flex items-center gap-1 p-1.5 text-xs text-gray-400 hover:text-[#7A4E2D]"
-                      title="ลาออก / เลิกจ้าง"
+                      onClick={(ev) => openMenu(e.id, ev.currentTarget)}
+                      className="inline-flex items-center gap-0.5 px-2 py-1.5 rounded-lg text-xs text-gray-500 hover:bg-gray-50 hover:text-[#7A4E2D]"
+                      aria-haspopup="menu"
                     >
-                      <LogOut size={15} /> {(() => { const sep = separations.find((x) => x.employee_id === e.id); return sep ? KIND_LABEL[sep.kind] : 'ลาออก/เลิกจ้าง' })()}
+                      <FileText size={14} /> เอกสาร <ChevronDown size={13} />
                     </button>
                     <button onClick={() => startEdit(e)} className="p-1.5 text-gray-400 hover:text-[#7A4E2D]" aria-label="แก้ไข">
                       <Edit size={15} />
