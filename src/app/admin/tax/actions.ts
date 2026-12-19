@@ -13,6 +13,10 @@ import {
   type MonthlyIncome,
   type MonthlySalary,
   type PaymentMethodKey,
+  type PurchaseDoc,
+  type PurchaseDocStatus,
+  DOCUMENT_TYPES,
+  type DocumentType,
   type SupplierOption,
   type TaxSettings,
   type TaxTransaction,
@@ -83,6 +87,8 @@ export interface TransactionInput {
   type: TaxTransactionType
   amount: number
   supplier_id?: string | null
+  purchase_id?: string | null
+  document_types?: DocumentType[]
   transaction_date: string
   category?: string | null
   description?: string | null
@@ -91,6 +97,8 @@ export interface TransactionInput {
 function clean(input: Partial<TransactionInput>) {
   const out: Record<string, unknown> = { ...input }
   if ('supplier_id' in input) out.supplier_id = input.supplier_id || null
+  if ('purchase_id' in input) out.purchase_id = input.purchase_id || null
+  if ('document_types' in input) out.document_types = (input.document_types ?? []).filter((t) => (DOCUMENT_TYPES as readonly string[]).includes(t))
   if ('category' in input) out.category = input.category || null
   if ('description' in input) out.description = input.description?.trim() || null
   if ('amount' in input && !(Number(input.amount) > 0)) throw new Error('กรุณากรอกจำนวนเงิน')
@@ -139,7 +147,8 @@ export async function confirmTransaction(id: string, input: Partial<TransactionI
 // separate — คนละรายการที่ยอดบังเอิญเท่ากัน: กลับเข้าคิวรอตรวจตามปกติ
 // merge    — ชุดเดียวกัน เก็บใบเดิม: ลบใบใหม่ (ย้ายรูปไปใบเดิมก่อนถ้าใบเดิมไม่มีรูป)
 // keep_new — ชุดเดียวกัน แต่ใบใหม่ชัดกว่า: เอารูปใบใหม่ไปแทนใบเดิม แล้วลบใบใหม่ (ยอด/วันที่/บริษัทของใบเดิมคงเดิม)
-export async function resolveDuplicate(id: string, action: 'separate' | 'merge' | 'keep_new') {
+// attach   — ชุดเดียวกัน เก็บไว้ทั้งสองใบ: ใบใหม่เป็น "เอกสารประกอบ" ของใบเดิม (ไม่นับยอด) — ใช้กับใบเสร็จที่ตามมาทีหลัง
+export async function resolveDuplicate(id: string, action: 'separate' | 'merge' | 'keep_new' | 'attach') {
   const supabase = await db()
 
   if (action === 'separate') {
@@ -151,14 +160,49 @@ export async function resolveDuplicate(id: string, action: 'separate' | 'merge' 
 
   const { data: dup, error: dupError } = await supabase
     .from('tax_transactions')
-    .select('duplicate_of, receipt_image_url, items, ai_raw')
+    .select('duplicate_of, receipt_image_url, items, ai_raw, document_types, purchase_id')
     .eq('id', id)
     .single()
   if (dupError) throw new Error(dupError.message)
-  const fresh = dup as { duplicate_of: string | null; receipt_image_url: string | null; items: unknown; ai_raw: unknown }
+  const fresh = dup as {
+    duplicate_of: string | null
+    receipt_image_url: string | null
+    items: unknown
+    ai_raw: unknown
+    document_types: DocumentType[]
+    purchase_id: string | null
+  }
+  if (!fresh.duplicate_of && action !== 'merge') throw new Error('ไม่พบรายการเดิมแล้ว — เลือก "คนละรายการ" แทน')
+
+  const { data: target } = fresh.duplicate_of
+    ? await supabase.from('tax_transactions').select('receipt_image_url, document_types, purchase_id').eq('id', fresh.duplicate_of).maybeSingle()
+    : { data: null }
+  const original = target as { receipt_image_url: string | null; document_types: DocumentType[]; purchase_id: string | null } | null
+
+  if (action === 'attach') {
+    const { error } = await supabase
+      .from('tax_transactions')
+      .update({ status: 'attached', purchase_id: fresh.purchase_id ?? original?.purchase_id ?? null, confirmed_at: new Date().toISOString() })
+      .eq('id', id)
+    if (error) throw new Error(error.message)
+    // ใบนำเข้าเดียวกันทั้งชุด
+    if (original && !original.purchase_id && fresh.purchase_id) {
+      await supabase.from('tax_transactions').update({ purchase_id: fresh.purchase_id }).eq('id', fresh.duplicate_of!)
+    }
+    revalidateTax()
+    return
+  }
+
+  // เก็บใบเดียว: ชนิดเอกสารของใบที่ลบไปรวมเข้าใบที่เหลือ (ไม่งั้นใบเสร็จที่ส่งตามมาจะหายจากสถานะ)
+  if (fresh.duplicate_of && original) {
+    const types = [...new Set([...(original.document_types ?? []), ...(fresh.document_types ?? [])])]
+    await supabase
+      .from('tax_transactions')
+      .update({ document_types: types, purchase_id: original.purchase_id ?? fresh.purchase_id })
+      .eq('id', fresh.duplicate_of)
+  }
 
   if (action === 'keep_new') {
-    if (!fresh.duplicate_of) throw new Error('ไม่พบรายการเดิมแล้ว — เลือก "คนละรายการ" แทน')
     const { error } = await supabase
       .from('tax_transactions')
       // ใบใหม่ไม่มีรูปก็ห้ามลบรูปของใบเดิม
@@ -170,12 +214,7 @@ export async function resolveDuplicate(id: string, action: 'separate' | 'merge' 
       .eq('id', fresh.duplicate_of)
     if (error) throw new Error(error.message)
   } else if (fresh.duplicate_of && fresh.receipt_image_url) {
-    const { data: target } = await supabase
-      .from('tax_transactions')
-      .select('receipt_image_url')
-      .eq('id', fresh.duplicate_of)
-      .maybeSingle()
-    if (target && !target.receipt_image_url) {
+    if (original && !original.receipt_image_url) {
       await supabase.from('tax_transactions').update({ receipt_image_url: fresh.receipt_image_url }).eq('id', fresh.duplicate_of)
     }
   }
@@ -378,4 +417,71 @@ export async function assignSupplier(keys: string[], supplierId: string): Promis
   }
   revalidateTax()
   return total
+}
+
+// ---------- ใบนำเข้า (purchases) ----------
+
+const PO_SELECT =
+  'id, purchase_number, total_cost, status, created_at, received_at, supplier:suppliers(id, name), tax_transactions(id, amount, transaction_date, status, document_types)'
+
+type PurchaseRow = Omit<PurchaseDocStatus, 'docs' | 'hasTaxInvoice' | 'hasReceipt' | 'docTotal'> & { tax_transactions: PurchaseDoc[] }
+
+function toDocStatus({ tax_transactions, ...rest }: PurchaseRow): PurchaseDocStatus {
+  // "อาจซ้ำ" ยังไม่ได้ตัดสิน ไม่นับ · "เอกสารประกอบ" นับชนิดเอกสารแต่ไม่นับยอด
+  const docs = (tax_transactions ?? []).filter((d) => d.status !== 'duplicate')
+  const types = new Set(docs.flatMap((d) => d.document_types ?? []))
+  return {
+    ...rest,
+    total_cost: Number(rest.total_cost),
+    docs,
+    hasTaxInvoice: types.has('tax_invoice'),
+    hasReceipt: types.has('receipt'),
+    docTotal: docs.filter((d) => d.status !== 'attached').reduce((s, d) => s + Number(d.amount), 0),
+  }
+}
+
+/** ใบนำเข้าทั้งหมด พร้อมเอกสารที่ผูกไว้ — ใหม่สุดก่อน */
+export async function getPurchaseDocStatuses(): Promise<PurchaseDocStatus[]> {
+  const supabase = await db()
+  const { data, error } = await supabase.from('purchases').select(PO_SELECT).order('created_at', { ascending: false })
+  if (error) throw new Error(error.message)
+  return (data as unknown as PurchaseRow[]).map(toDocStatus)
+}
+
+/** ใบนำเข้าของบริษัทนี้ให้เลือกในฟอร์ม — ช่วงวันใกล้เอกสาร ใกล้สุดก่อน */
+export async function getPurchaseOptions(supplierId: string, date: string): Promise<PurchaseDocStatus[]> {
+  if (!supplierId) return []
+  const supabase = await db()
+  const d = new Date(`${date}T00:00:00+07:00`).getTime()
+  const { data, error } = await supabase
+    .from('purchases')
+    .select(PO_SELECT)
+    .eq('supplier_id', supplierId)
+    .gte('created_at', new Date(d - 75 * 864e5).toISOString())
+    .lt('created_at', new Date(d + 45 * 864e5).toISOString())
+  if (error) throw new Error(error.message)
+  return (data as unknown as PurchaseRow[])
+    .map(toDocStatus)
+    .sort((a, b) => Math.abs(new Date(a.created_at).getTime() - d) - Math.abs(new Date(b.created_at).getTime() - d))
+}
+
+/** เอกสารรายจ่ายที่ยังไม่ผูกใบนำเข้า (ช่วงที่ POS มีใบนำเข้าแล้ว) — ให้หน้าใบนำเข้าเสนอจับคู่ */
+export async function getUnlinkedDocs(): Promise<(PurchaseDoc & { supplier_id: string | null })[]> {
+  const supabase = await db()
+  const { data, error } = await supabase
+    .from('tax_transactions')
+    .select('id, amount, transaction_date, status, document_types, supplier_id')
+    .eq('type', 'expense')
+    .is('purchase_id', null)
+    .in('status', ['pending', 'confirmed', 'attached'])
+    .gte('transaction_date', '2026-09-15')
+  if (error) throw new Error(error.message)
+  return data as (PurchaseDoc & { supplier_id: string | null })[]
+}
+
+export async function linkDocument(transactionId: string, purchaseId: string | null) {
+  const supabase = await db()
+  const { error } = await supabase.from('tax_transactions').update({ purchase_id: purchaseId }).eq('id', transactionId)
+  if (error) throw new Error(error.message)
+  revalidateTax()
 }

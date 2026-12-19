@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 const LINKS = [
   { href: '/admin/tax', label: 'ภาพรวม', exact: true },
   { href: '/admin/tax/transactions', label: 'รับ-จ่าย' },
+  { href: '/admin/tax/purchases', label: 'ใบนำเข้า' },
   { href: '/admin/tax/vendors', label: 'แยกตามบริษัท' },
   { href: '/admin/tax/income', label: 'ยอดขายรายเดือน' },
   { href: '/admin/tax/salary', label: 'เงินเดือน' },

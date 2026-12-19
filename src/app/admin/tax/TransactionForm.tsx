@@ -5,7 +5,11 @@ import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
 import { createTransaction, updateTransaction, confirmTransaction, deleteTransaction } from './actions'
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, suspiciousDate, type SupplierOption, type TaxTransaction, type TaxTransactionType } from '@/lib/tax/types'
+import { DOCUMENT_TYPE_LABEL, EXPENSE_CATEGORIES, INCOME_CATEGORIES, suspiciousDate, type DocumentType, type LinkedPurchase, type SupplierOption, type TaxTransaction, type TaxTransactionType } from '@/lib/tax/types'
+import PurchasePicker from './PurchasePicker'
+
+// ช่องที่ติ๊กได้ — ใบเสนอราคา/อื่นๆ ยังเก็บไว้ถ้า AI ใส่มา แต่ไม่ใช้ตัดสินสถานะ
+const PICKABLE_TYPES: DocumentType[] = ['delivery_note', 'tax_invoice', 'receipt']
 import SupplierPicker from './SupplierPicker'
 
 const inputClass = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#C4865A]/40'
@@ -31,6 +35,8 @@ export default function TransactionForm({
   const [type, setType] = useState<TaxTransactionType>(transaction?.type ?? 'expense')
   const [amount, setAmount] = useState(transaction?.amount?.toString() ?? '')
   const [supplier, setSupplier] = useState<SupplierOption | null>(transaction?.supplier ?? null)
+  const [purchase, setPurchase] = useState<LinkedPurchase | null>(transaction?.purchase ?? null)
+  const [docTypes, setDocTypes] = useState<DocumentType[]>(transaction?.document_types ?? [])
   const [date, setDate] = useState(transaction?.transaction_date ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }))
   const [category, setCategory] = useState(transaction?.category ?? '')
   const [description, setDescription] = useState(transaction?.description ?? '')
@@ -63,7 +69,7 @@ export default function TransactionForm({
     }
     setLoading(true)
     try {
-      const input = { type, amount: Number(amount), supplier_id: supplier?.id ?? null, transaction_date: date, category, description }
+      const input = { type, amount: Number(amount), supplier_id: supplier?.id ?? null, purchase_id: type === 'expense' ? purchase?.id ?? null : null, document_types: docTypes, transaction_date: date, category, description }
       let destination = backTo
       if (mode === 'create') {
         await createTransaction(input)
@@ -148,11 +154,46 @@ export default function TransactionForm({
 
         <div>
           <label className={labelClass}>บริษัท (ซัพพลายเออร์)</label>
-          <SupplierPicker suppliers={suppliers} value={supplier} onChange={setSupplier} />
+          <SupplierPicker suppliers={suppliers} value={supplier} onChange={(s) => { setSupplier(s); if (s?.id !== supplier?.id) setPurchase(null) }} />
           {transaction?.vendor && transaction.vendor !== supplier?.name && (
             <p className="text-[11px] text-gray-400 mt-1 break-words">ชื่อในเอกสาร: {transaction.vendor}</p>
           )}
         </div>
+
+        {type === 'expense' && (
+          <>
+            <div>
+              <label className={labelClass}>เอกสารในชุดนี้</label>
+              <div className="flex flex-wrap gap-2">
+                {PICKABLE_TYPES.map((t) => {
+                  const on = docTypes.includes(t)
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setDocTypes((prev) => (on ? prev.filter((x) => x !== t) : [...prev, t]))}
+                      className={`px-3 py-1.5 rounded-lg text-sm font-medium border ${on ? 'bg-[#C4865A] border-[#C4865A] text-white' : 'bg-white border-gray-200 text-gray-600'}`}
+                    >
+                      {on ? '✓ ' : ''}{DOCUMENT_TYPE_LABEL[t]}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className={labelClass}>ใบนำเข้า (PO) ใน POS</label>
+              <PurchasePicker
+                supplierId={supplier?.id ?? null}
+                date={date}
+                amount={Number(amount) || 0}
+                transactionId={transaction?.id}
+                value={purchase}
+                onChange={setPurchase}
+              />
+            </div>
+          </>
+        )}
 
         <div>
           <label className={labelClass}>หมวดหมู่</label>

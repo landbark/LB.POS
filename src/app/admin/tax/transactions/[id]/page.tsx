@@ -42,6 +42,7 @@ export default async function TaxTransactionPage({
   const receiptUrl = await getTaxReceiptUrl(transaction.receipt_image_url)
   // ยอดเท่ากันแต่วันต่างกันเล็กน้อย: ไม่ได้พักเป็นอาจซ้ำ แค่เตือนก่อนยืนยัน
   const similar = transaction.status === 'pending' && transaction.duplicate_of ? await getTransaction(transaction.duplicate_of) : null
+  const mainDoc = transaction.status === 'attached' && transaction.duplicate_of ? await getTransaction(transaction.duplicate_of) : null
 
   return (
     <div className="space-y-4">
@@ -49,6 +50,19 @@ export default async function TaxTransactionPage({
         <h2 className="text-lg font-semibold text-gray-900">{transaction.status === 'pending' ? 'ตรวจสอบรายการ' : 'แก้ไขรายการ'}</h2>
         <Link href={returnTo ?? '/admin/tax/transactions'} className="text-sm font-medium text-gray-500 hover:text-gray-900">← กลับ</Link>
       </div>
+      {transaction.status === 'attached' && (
+        <p className="text-sm text-gray-700 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
+          เอกสารประกอบ — ไม่นับเป็นรายจ่ายซ้ำ
+          {mainDoc && (
+            <>
+              {' '}ของรายการ{' '}
+              <Link href={`/admin/tax/transactions/${mainDoc.id}`} className="font-semibold underline">
+                {displayVendor(mainDoc) || '-'} · ฿{mainDoc.amount} · {mainDoc.transaction_date}
+              </Link>
+            </>
+          )}
+        </p>
+      )}
       {similar && (
         <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
           มีรายการยอดเท่ากันวันใกล้กัน:{' '}

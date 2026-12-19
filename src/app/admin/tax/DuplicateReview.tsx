@@ -6,7 +6,7 @@ import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
 import { resolveDuplicate } from './actions'
-import { formatBaht, type TaxTransaction, displayVendor } from '@/lib/tax/types'
+import { DOCUMENT_TYPE_LABEL, formatBaht, type TaxTransaction, displayVendor } from '@/lib/tax/types'
 
 const keepButton = 'w-full rounded-lg border border-gray-200 bg-white py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50'
 
@@ -33,6 +33,8 @@ function DocumentCard({ label, transaction, receiptUrl, accent, action }: {
         <div>บริษัท: <span className="text-gray-800">{displayVendor(transaction) || '-'}</span></div>
         <div>วันที่: <span className="text-gray-800">{new Date(transaction.transaction_date).toLocaleDateString('th-TH')}</span></div>
         <div>หมวดหมู่: <span className="text-gray-800">{transaction.category || '-'}</span></div>
+        <div>เอกสาร: <span className="text-gray-800">{transaction.document_types.map((t) => DOCUMENT_TYPE_LABEL[t]).join(' / ') || '-'}</span></div>
+        {transaction.purchase && <div>ใบนำเข้า: <span className="text-gray-800">{transaction.purchase.purchase_number}</span></div>}
       </dl>
       {action && <div className="mt-auto pt-2">{action}</div>}
     </div>
@@ -48,7 +50,7 @@ export default function DuplicateReview({ transaction, original, receiptUrl, ori
   originalReceiptUrl: string | null
 }) {
   const router = useRouter()
-  type Action = 'separate' | 'merge' | 'keep_new'
+  type Action = 'separate' | 'merge' | 'keep_new' | 'attach'
   const [loading, setLoading] = useState<Action | null>(null)
 
   async function handle(action: Action) {
@@ -68,7 +70,10 @@ export default function DuplicateReview({ transaction, original, receiptUrl, ori
         router.refresh()
         setLoading(null)
       } else {
-        toast.success(action === 'keep_new' ? 'เก็บใบใหม่แทนใบเดิมแล้ว' : 'เก็บใบเดิมไว้ ลบใบใหม่แล้ว')
+        toast.success(
+          action === 'attach' ? 'เก็บเป็นเอกสารประกอบของรายการเดิมแล้ว (ไม่นับยอดซ้ำ)'
+            : action === 'keep_new' ? 'เก็บใบใหม่แทนใบเดิมแล้ว' : 'เก็บใบเดิมไว้ ลบใบใหม่แล้ว',
+        )
         router.push('/admin/tax/transactions?status=duplicate')
       }
     } catch (err) {
@@ -115,6 +120,12 @@ export default function DuplicateReview({ transaction, original, receiptUrl, ori
           </div>
         )}
       </div>
+
+      {original && (
+        <button type="button" onClick={() => handle('attach')} disabled={loading !== null} className="w-full rounded-lg bg-[#7A4E2D] py-2.5 text-sm font-semibold text-white hover:bg-[#65401f] disabled:opacity-50">
+          {loading === 'attach' ? 'กำลังบันทึก...' : 'ชุดเดียวกัน — เก็บไว้ทั้งสองใบ (เช่น ใบเสร็จที่ตามมา) ไม่นับยอดซ้ำ'}
+        </button>
+      )}
 
       <button type="button" onClick={() => handle('separate')} disabled={loading !== null} className="w-full rounded-lg bg-[#C4865A] py-2.5 text-sm font-semibold text-white hover:bg-[#b0754c] disabled:opacity-50">
         {loading === 'separate' ? 'กำลังบันทึก...' : 'คนละรายการ — เก็บทั้งสองใบ (ใบใหม่เป็นรายจ่ายใหม่)'}

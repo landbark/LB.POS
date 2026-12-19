@@ -92,7 +92,9 @@ export default async function TaxTransactionsPage({
                   <div className="flex flex-wrap items-center gap-1.5 mt-1">
                     {t.status === 'pending' && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">รอตรวจสอบ</span>}
                     {t.status === 'duplicate' && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-800">อาจซ้ำ</span>}
-                    {t.type === 'expense' && !t.supplier && t.status !== 'duplicate' && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">ยังไม่ผูกบริษัท</span>}
+                    {t.status === 'attached' && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">เอกสารประกอบ ไม่นับยอด</span>}
+                    {t.purchase && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#F0E4D4] text-[#7A4E2D]">{t.purchase.purchase_number}</span>}
+                    {t.type === 'expense' && !t.supplier && t.status !== 'duplicate' && t.status !== 'attached' && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">ยังไม่ผูกบริษัท</span>}
                     {t.source === 'telegram' && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">Telegram</span>}
                     {dateWarn && <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-700">⚠ {dateWarn}</span>}
                   </div>
@@ -100,7 +102,7 @@ export default async function TaxTransactionsPage({
                     {new Date(t.transaction_date).toLocaleDateString('th-TH')} · {t.category || '-'}
                   </div>
                 </div>
-                <div className={`shrink-0 whitespace-nowrap font-semibold ${t.status === 'duplicate' ? 'text-gray-400 line-through' : t.type === 'income' ? 'text-[#7A4E2D]' : 'text-red-600'}`}>
+                <div className={`shrink-0 whitespace-nowrap font-semibold ${t.status === 'duplicate' || t.status === 'attached' ? 'text-gray-400 line-through' : t.type === 'income' ? 'text-[#7A4E2D]' : 'text-red-600'}`}>
                   {t.type === 'income' ? '+' : '-'}฿{formatBaht(t.amount)}
                 </div>
               </Link>

@@ -4,7 +4,26 @@
 export type TaxTransactionType = 'income' | 'expense'
 export type TaxTransactionSource = 'manual' | 'telegram'
 // 'duplicate' = บอทบันทึกแล้วแต่ยอด+วันที่ชนกับรายการเดิม พักไว้ให้เจ้าของตัดสินก่อน ยังไม่นับเป็นรายจ่าย
-export type TaxTransactionStatus = 'pending' | 'confirmed' | 'duplicate'
+// 'attached' = เอกสารของบิลเดียวกับรายการหลัก (duplicate_of) เช่น ใบเสร็จที่ตามมาทีหลัง — เก็บรูป/ชนิดเอกสาร ไม่นับยอด
+export type TaxTransactionStatus = 'pending' | 'confirmed' | 'duplicate' | 'attached'
+
+export const DOCUMENT_TYPES = ['delivery_note', 'tax_invoice', 'receipt', 'quotation', 'other'] as const
+export type DocumentType = (typeof DOCUMENT_TYPES)[number]
+export const DOCUMENT_TYPE_LABEL: Record<DocumentType, string> = {
+  delivery_note: 'ใบส่งของ',
+  tax_invoice: 'ใบกำกับภาษี',
+  receipt: 'ใบเสร็จ',
+  quotation: 'ใบเสนอราคา',
+  other: 'อื่นๆ',
+}
+
+/** ใบนำเข้าที่ผูกกับเอกสาร (ตาราง purchases ของ POS) */
+export interface LinkedPurchase {
+  id: string
+  purchase_number: string
+  total_cost: number
+  created_at: string
+}
 
 export interface TaxTransaction {
   id: string
@@ -14,6 +33,9 @@ export interface TaxTransaction {
   vendor: string | null
   supplier_id: string | null
   supplier: { id: string; name: string } | null
+  purchase_id: string | null
+  purchase: LinkedPurchase | null
+  document_types: DocumentType[]
   transaction_date: string
   category: string | null
   description: string | null
@@ -29,7 +51,7 @@ export interface TaxTransaction {
 
 /** คอลัมน์ที่หน้าเว็บใช้ (ไม่ดึง items/ai_raw ที่ใหญ่และไม่ได้แสดงแล้ว) */
 export const TAX_TX_COLUMNS =
-  'id, type, amount, vendor, supplier_id, supplier:suppliers(id, name), transaction_date, category, description, receipt_image_url, source, status, telegram_message_id, duplicate_of, created_at, confirmed_at'
+  'id, type, amount, vendor, supplier_id, supplier:suppliers(id, name), purchase_id, purchase:purchases(id, purchase_number, total_cost, created_at), document_types, transaction_date, category, description, receipt_image_url, source, status, telegram_message_id, duplicate_of, created_at, confirmed_at'
 
 export interface TaxSettings {
   id: number
@@ -145,4 +167,28 @@ export function suspiciousDate(isoDate: string, reference = new Date()): string 
   if (days > 7) return 'วันที่อยู่ในอนาคต'
   if (days < -400) return 'วันที่เก่ากว่า 1 ปี'
   return null
+}
+
+/** เอกสารที่ผูกกับใบนำเข้า — นับชนิดเอกสารจากรายการที่ไม่ใช่ "อาจซ้ำ" */
+export interface PurchaseDoc {
+  id: string
+  amount: number
+  transaction_date: string
+  status: TaxTransactionStatus
+  document_types: DocumentType[]
+}
+
+export interface PurchaseDocStatus {
+  id: string
+  purchase_number: string
+  total_cost: number
+  status: 'pending' | 'received'
+  created_at: string
+  received_at: string | null
+  supplier: { id: string; name: string } | null
+  docs: PurchaseDoc[]
+  hasTaxInvoice: boolean
+  hasReceipt: boolean
+  /** ยอดเอกสารที่นับเป็นรายจ่าย (ยืนยัน/รอตรวจ) — เทียบกับยอดใบนำเข้า */
+  docTotal: number
 }

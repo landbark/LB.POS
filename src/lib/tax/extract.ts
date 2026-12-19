@@ -1,11 +1,10 @@
 // อ่านรูปเอกสารด้วย Claude — แยกไฟล์จาก route เพื่อทดสอบด้วยสคริปต์ได้ (ไม่พึ่ง Next/Cloudflare)
-import { EXPENSE_CATEGORIES } from '@/lib/tax/types'
+import { DOCUMENT_TYPES, EXPENSE_CATEGORIES } from '@/lib/tax/types'
 
 export type ImageInput = { bytes: Uint8Array; mimeType: string }
 
 export const TAX_MODEL = () => process.env.TAX_ANTHROPIC_MODEL || 'claude-opus-5-5'
 
-const DOCUMENT_TYPES = ['delivery_note', 'tax_invoice', 'receipt', 'quotation', 'other'] as const
 
 export interface Extraction {
   kind: 'purchase' | 'unreadable'
@@ -16,6 +15,8 @@ export interface Extraction {
   amount: number
   category: string
   document_types: (typeof DOCUMENT_TYPES)[number][]
+  /** เลขใบนำเข้าของ POS ที่เขียน/พิมพ์บนเอกสาร (PO + ตัวเลข) — "" = ไม่มี */
+  po_number: string
   confidence: 'high' | 'medium' | 'low'
 }
 
@@ -32,10 +33,11 @@ const outputSchema = (supplierNames: string[]) => ({
     amount: { type: 'number' },
     category: { type: 'string', enum: [...EXPENSE_CATEGORIES] },
     document_types: { type: 'array', items: { type: 'string', enum: [...DOCUMENT_TYPES] } },
+    po_number: { type: 'string' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
   required: [
-    'kind', 'vendor', 'supplier', 'document_date', 'amount', 'category', 'document_types',
+    'kind', 'vendor', 'supplier', 'document_date', 'amount', 'category', 'document_types', 'po_number',
     'confidence',
   ],
   additionalProperties: false,
@@ -71,6 +73,7 @@ export async function extract(images: ImageInput[], supplierNames: string[] = []
     '  amount: the grand total payable in THB, including VAT.',
     '  category: best match from the enum.',
     '  document_types: every type this document set states on its face (a combined "ใบส่งของ/ใบกำกับภาษี/ใบเสร็จรับเงิน" form lists all three). Use "quotation" for ใบเสนอราคา.',
+    '  po_number: the shop\'s own purchase order number if it appears anywhere (printed in remarks or handwritten): "PO" followed by about 13 digits, e.g. PO1796648491930. Copy it exactly without spaces; "" if none. Ignore the supplier\'s own order/invoice numbers.',
     '',
     'kind = "unreadable" if it is not a purchase document (e.g. a sales report or chat screenshot), or too blurry to read the total. Fill the rest with empty/zero values.',
     '',
