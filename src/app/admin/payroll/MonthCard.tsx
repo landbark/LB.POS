@@ -11,7 +11,7 @@ import {
   payFor, payout, periodLabel, socialSecurityOf, BOOTH_OT_HOURS,
   type Employee, type PayrollItem, type PayrollItemFields, type PayrollMonth, type SalaryAdvance,
 } from '@/lib/payroll'
-import { lastDay, leaveNote, leaveYear, shortDate, usedByType, type LeaveRecord, type LeaveType } from '@/lib/leave'
+import { lastDay, leaveNote, leaveYear, quotaFor, shortDate, usedByType, type LeaveRecord, type LeaveType } from '@/lib/leave'
 
 const NUM_KEYS = [
   'base_salary', 'diligence', 'ot_hours', 'ot_pay', 'holiday_days', 'holiday_pay',
@@ -103,7 +103,7 @@ export default function MonthCard({
       range,
       list: leaveTypes
         .filter((t) => t.active || used.has(t.id))
-        .map((t) => ({ name: t.name, used: used.get(t.id) ?? 0, quota: Number(t.days_per_year) })),
+        .map((t) => ({ name: t.name, used: used.get(t.id) ?? 0, quota: quotaFor(t, emp.start_date, range) })),
     }
   }
 

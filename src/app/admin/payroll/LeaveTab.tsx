@@ -8,7 +8,7 @@ import { createClient } from '@/lib/supabase/client'
 import { confirmDialog } from '@/lib/confirm'
 import { thaiToday } from '@/lib/thaiDate'
 import { periodLabel, type Employee, type PayrollItem, type PayrollMonth } from '@/lib/payroll'
-import { lastDay, leaveYear, shortDate, usedByType, type LeaveRecord, type LeaveRequest, type LeaveType } from '@/lib/leave'
+import { lastDay, leaveYear, quotaFor, shortDate, usedByType, type LeaveRecord, type LeaveRequest, type LeaveType } from '@/lib/leave'
 import { syncDraftItem } from './sync'
 
 const inputClass =
@@ -62,9 +62,10 @@ export default function LeaveTab({
     if (emp && type) {
       const range = leaveYear(emp.start_date, date)
       const used = usedByType(records, emp.id, range).get(type.id) ?? 0
-      if (used + n > Number(type.days_per_year)) {
+      const quota = quotaFor(type, emp.start_date, range)
+      if (used + n > quota) {
         const { confirmed } = await confirmDialog({
-          message: `${empName(empId)} ${type.name}เกินสิทธิ์ — รอบนี้ใช้ไป ${used} จาก ${Number(type.days_per_year)} วัน ถ้าบันทึกจะเป็น ${used + n} วัน`,
+          message: `${empName(empId)} ${type.name}เกินสิทธิ์ — รอบนี้ใช้ไป ${used} จาก ${quota} วัน ถ้าบันทึกจะเป็น ${used + n} วัน`,
           confirmLabel: 'บันทึกต่อ',
           tone: 'primary',
         })
@@ -168,7 +169,7 @@ export default function LeaveTab({
               const type = types.find((t) => t.id === r.leave_type_id)
               const range = leaveYear(emp?.start_date ?? null, r.leave_date)
               const used = usedByType(records, r.employee_id, range).get(r.leave_type_id) ?? 0
-              const quota = Number(type?.days_per_year ?? 0)
+              const quota = type ? quotaFor(type, emp?.start_date ?? null, range) : 0
               const over = used + Number(r.days) > quota
               return (
                 <div key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm">
@@ -232,7 +233,7 @@ export default function LeaveTab({
                   </td>
                   {activeTypes.map((t) => {
                     const u = used.get(t.id) ?? 0
-                    const quota = Number(t.days_per_year)
+                    const quota = quotaFor(t, e.start_date, range)
                     return (
                       <td key={t.id} className="px-3 py-3 text-center">
                         <span className={u > quota ? 'text-red-600 font-semibold' : u > 0 ? 'text-gray-900 font-medium' : 'text-gray-400'}>
@@ -335,19 +336,24 @@ function LeaveTypesEditor({ types }: { types: LeaveType[] }) {
   const [editing, setEditing] = useState<string | 'new' | null>(null)
   const [name, setName] = useState('')
   const [days, setDays] = useState('')
+  const [firstYear, setFirstYear] = useState('')
 
   function start(t?: LeaveType) {
     setEditing(t?.id ?? 'new')
     setName(t?.name ?? '')
     setDays(t ? String(Number(t.days_per_year)) : '')
+    setFirstYear(t?.first_year_days != null ? String(Number(t.first_year_days)) : '')
   }
 
   async function save() {
     const n = parseFloat(days)
     if (!name.trim()) { toast.error('ใส่ชื่อประเภทการลา'); return }
     if (!Number.isFinite(n) || n < 0) { toast.error('ใส่จำนวนวันต่อปี'); return }
+    // ช่องปีแรกเว้นว่าง = ปีแรกได้เท่ากับปีต่อๆ ไป
+    const fy = firstYear.trim() === '' ? null : parseFloat(firstYear)
+    if (fy !== null && (!Number.isFinite(fy) || fy < 0)) { toast.error('สิทธิ์ปีแรกไม่ถูกต้อง'); return }
     const supabase = createClient()
-    const payload = { name: name.trim(), days_per_year: n, updated_at: new Date().toISOString() }
+    const payload = { name: name.trim(), days_per_year: n, first_year_days: fy, updated_at: new Date().toISOString() }
     const { error } = editing === 'new'
       ? await supabase.from('leave_types').insert({ ...payload, sort_order: types.length })
       : await supabase.from('leave_types').update(payload).eq('id', editing!)
@@ -381,7 +387,9 @@ function LeaveTypesEditor({ types }: { types: LeaveType[] }) {
     <div className="flex flex-wrap items-center gap-2">
       <input className={inputClass + ' w-40'} value={name} onChange={(e) => setName(e.target.value)} placeholder="เช่น ลาคลอด" autoFocus />
       <input className={inputClass + ' w-24'} type="number" inputMode="decimal" value={days} onChange={(e) => setDays(e.target.value)} placeholder="วัน" />
-      <span className="text-sm text-gray-500">วัน/ปี</span>
+      <span className="text-sm text-gray-500">วัน/ปี · ปีแรก</span>
+      <input className={inputClass + ' w-24'} type="number" inputMode="decimal" value={firstYear} onChange={(e) => setFirstYear(e.target.value)} placeholder="เท่ากัน" />
+      <span className="text-sm text-gray-500">วัน</span>
       <button onClick={save} className="p-1.5 text-green-600" aria-label="บันทึก"><Check size={16} /></button>
       <button onClick={() => setEditing(null)} className="p-1.5 text-gray-400" aria-label="ยกเลิก"><X size={16} /></button>
     </div>
@@ -390,14 +398,19 @@ function LeaveTypesEditor({ types }: { types: LeaveType[] }) {
   return (
     <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">
       <p className="text-sm font-semibold text-gray-900">ประเภทวันลา</p>
-      <p className="text-[11px] text-gray-400 mb-3">สิทธิ์ต่อปี นับรอบจากวันเริ่มงานของแต่ละคน ครบรอบแล้วรีเซต ไม่ทบไปปีถัดไป</p>
+      <p className="text-[11px] text-gray-400 mb-3">สิทธิ์ต่อปี นับรอบจากวันเริ่มงานของแต่ละคน ครบรอบแล้วรีเซต ไม่ทบไปปีถัดไป · “ปีแรก” = ปีแรกของการทำงาน (ว่าง = ได้เท่ากับปีอื่น)</p>
       <div className="divide-y divide-gray-50">
         {types.map((t) => (
           <div key={t.id} className="py-2">
             {editing === t.id ? row : (
               <div className={`flex items-center gap-3 ${t.active ? '' : 'opacity-50'}`}>
                 <span className="text-sm font-medium text-gray-900 w-40">{t.name}</span>
-                <span className="text-sm text-gray-600">{Number(t.days_per_year)} วัน/ปี</span>
+                <span className="text-sm text-gray-600">
+                  {Number(t.days_per_year)} วัน/ปี
+                  {t.first_year_days != null && Number(t.first_year_days) !== Number(t.days_per_year) && (
+                    <span className="text-gray-400"> · ปีแรก {Number(t.first_year_days) === 0 ? 'ยังไม่มีสิทธิ์' : `${Number(t.first_year_days)} วัน`}</span>
+                  )}
+                </span>
                 {t.active ? (
                   <div className="ml-auto flex gap-1">
                     <button onClick={() => start(t)} className="p-1.5 text-gray-400 hover:text-[#7A4E2D]" aria-label="แก้ไข"><Edit size={14} /></button>

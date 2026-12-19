@@ -4,7 +4,7 @@ import { getStaff } from '@/lib/require-staff'
 import { pushAppNotification } from '@/lib/appNotify'
 import { adminLink, notifyEvent } from '@/lib/notify'
 import { thaiToday } from '@/lib/thaiDate'
-import { lastDay, leaveYear, shortDate, usedByType, type LeaveRecord } from '@/lib/leave'
+import { lastDay, leaveYear, quotaFor, shortDate, usedByType, type LeaveRecord } from '@/lib/leave'
 
 /**
  * หน้า "ของฉัน" ของพนักงาน — ขอลา + ดูสลิปเงินเดือนของตัวเอง
@@ -66,7 +66,7 @@ export async function GET() {
   const monthStart = today.slice(0, 7) + '-01'
 
   const [{ data: types }, { data: records }, { data: items }, { data: advances }] = await Promise.all([
-    admin.from('leave_types').select('id, name, days_per_year').eq('active', true).order('sort_order'),
+    admin.from('leave_types').select('id, name, days_per_year, first_year_days').eq('active', true).order('sort_order'),
     admin
       .from('leave_records')
       .select('id, employee_id, leave_type_id, leave_date, days, note, status, review_note, created_at')
@@ -107,7 +107,7 @@ export async function GET() {
     balance: (types ?? []).map((t) => ({
       type_id: t.id,
       name: t.name,
-      quota: Number(t.days_per_year),
+      quota: quotaFor(t, emp.start_date, range),
       used: used.get(t.id) ?? 0,
       pending: waiting.get(t.id) ?? 0,
     })),
@@ -147,7 +147,7 @@ export async function POST(req: NextRequest) {
   if (!emp) return bad('บัญชีนี้ยังไม่ได้ผูกกับพนักงาน — ให้เจ้าของร้านผูกให้ก่อน', 403)
   const { data: type } = await admin
     .from('leave_types')
-    .select('id, name, days_per_year')
+    .select('id, name, days_per_year, first_year_days')
     .eq('id', body.leave_type_id ?? '')
     .eq('active', true)
     .maybeSingle()
@@ -180,7 +180,7 @@ export async function POST(req: NextRequest) {
     .gte('leave_date', range.start)
     .lt('leave_date', range.end)
   const used = (approved ?? []).reduce((s, r) => s + Number(r.days), 0)
-  const quota = Number(type.days_per_year)
+  const quota = quotaFor(type, emp.start_date, range)
 
   const who = emp.nickname || emp.full_name
   const when = `${shortDate(body.leave_date)}${days !== 1 ? ` (${days} วัน)` : ''}`

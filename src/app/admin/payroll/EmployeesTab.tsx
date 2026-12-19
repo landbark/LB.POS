@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
-import { Check, Edit, Plus, X } from 'lucide-react'
+import { Check, Edit, FileText, Plus, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import {
   baht, daysOffLabel, holidayOtRate, holidayRate, otRate, DAY_SHORT_TH, HOLIDAY_OT_MULTIPLIER, OT_MULTIPLIER,
@@ -17,7 +17,7 @@ const empty = {
   full_name: '', nickname: '', national_id: '', base_salary: '', diligence_default: '0',
   ot_rate: '', holiday_rate: '', holiday_ot_rate: '', social_security: true, social_security_rate: '5',
   days_off: [0] as number[], booth_staff: false, login_email: '',
-  start_date: '', active: true, note: '',
+  start_date: '', active: true, note: '', position: '', address: '',
 }
 type Form = typeof empty
 
@@ -64,6 +64,8 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
       start_date: e.start_date ?? '',
       active: e.active,
       note: e.note ?? '',
+      position: e.position ?? '',
+      address: e.address ?? '',
     })
   }
 
@@ -96,6 +98,8 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
       start_date: form.start_date || null,
       active: form.active,
       note: form.note.trim() || null,
+      position: form.position.trim() || null,
+      address: form.address.trim() || null,
       updated_at: new Date().toISOString(),
     }
     setSaving(true)
@@ -225,6 +229,12 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
             ยังทำงานอยู่
           </label>
         </L>
+        <L label="ตำแหน่ง" hint="ขึ้นในใบสัญญาจ้าง">
+          <input className={inputClass} value={form.position} onChange={(e) => set('position', e.target.value)} placeholder="พนักงานประจำร้าน" />
+        </L>
+        <L label="ที่อยู่ตามบัตรประชาชน" hint="ขึ้นในใบสัญญาจ้าง" className="sm:col-span-2 lg:col-span-3">
+          <input className={inputClass} value={form.address} onChange={(e) => set('address', e.target.value)} />
+        </L>
         <L label="หมายเหตุ" className="sm:col-span-2 lg:col-span-4">
           <input className={inputClass} value={form.note} onChange={(e) => set('note', e.target.value)} />
         </L>
@@ -315,7 +325,16 @@ export default function EmployeesTab({ employees, profiles }: { employees: Emplo
                       {e.active ? 'ทำงานอยู่' : 'ออกแล้ว'}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <a
+                      href={`/print/contract/${e.id}`}
+                      target="_blank"
+                      rel="noopener"
+                      className="inline-flex items-center gap-1 p-1.5 text-xs text-gray-400 hover:text-[#7A4E2D]"
+                      title="ใบสัญญาจ้าง"
+                    >
+                      <FileText size={15} /> สัญญา
+                    </a>
                     <button onClick={() => startEdit(e)} className="p-1.5 text-gray-400 hover:text-[#7A4E2D]" aria-label="แก้ไข">
                       <Edit size={15} />
                     </button>

@@ -23,6 +23,9 @@ export interface Employee {
   profile_id?: string | null
   /** อีเมลบัญชีของคนนี้ (ตัวเล็ก) — ผูก profile_id ให้เองเมื่อมีบัญชีอีเมลนี้ */
   login_email?: string | null
+  /** ขึ้นในใบสัญญาจ้าง */
+  position?: string | null
+  address?: string | null
   /** ทำงานวันออกบูธ 8 + OT (วันบูธทำงานสองคน: คนนึงไปบูธ คนนึงอยู่ร้าน) */
   booth_staff: boolean
   social_security: boolean

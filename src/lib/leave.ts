@@ -4,6 +4,8 @@ export interface LeaveType {
   id: string
   name: string
   days_per_year: number
+  /** สิทธิ์ในปีแรกของการทำงาน (null = เท่ากับ days_per_year) เช่น ลาพักร้อนปีแรก = 0 */
+  first_year_days?: number | null
   sort_order: number
   active: boolean
 }
@@ -44,6 +46,21 @@ export function leaveYear(startDate: string | null, date: string) {
   return date >= thisYear
     ? { start: thisYear, end: anniversary(startDate, y + 1) }
     : { start: anniversary(startDate, y - 1), end: thisYear }
+}
+
+/** รอบนี้เป็นปีแรกของการทำงานไหม (ไม่มีวันเริ่มงาน = ไม่รู้ → ถือว่าไม่ใช่) */
+export function isFirstLeaveYear(startDate: string | null, range: { start: string }) {
+  return !!startDate && range.start <= startDate
+}
+
+/** สิทธิ์ของประเภทนี้ในรอบนั้น — ปีแรกใช้ first_year_days ถ้าตั้งไว้ */
+export function quotaFor(
+  type: { days_per_year: number; first_year_days?: number | null },
+  startDate: string | null,
+  range: { start: string },
+) {
+  if (type.first_year_days != null && isFirstLeaveYear(startDate, range)) return Number(type.first_year_days)
+  return Number(type.days_per_year)
 }
 
 /** วันลาที่ใช้ไปในรอบนั้น แยกตามประเภท */
