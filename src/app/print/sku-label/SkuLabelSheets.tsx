@@ -132,7 +132,8 @@ const SHEET_CSS = `
   .sku-price { font-size: 10pt; font-weight: 700; }
 
   @media screen {
-    .sku-sheets { display: flex; flex-wrap: wrap; gap: 16px; }
+    /* กลางจอ ให้ตรงกับคอลัมน์ฟอร์มด้านบน (ตอนพิมพ์เป็น block ชิดมุมกระดาษเสมอ ไม่โดนกฎนี้) */
+    .sku-sheets { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
     .sku-sheet { box-shadow: 0 0 0 1px #d1d5db, 0 1px 3px rgba(0,0,0,.08); }
   }
   @media print {
