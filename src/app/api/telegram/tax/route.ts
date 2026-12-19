@@ -116,7 +116,17 @@ const DOC_TYPE_LABEL: Record<string, string> = {
   delivery_note: 'ใบส่งของ', tax_invoice: 'ใบกำกับภาษี', receipt: 'ใบเสร็จ', quotation: 'ใบเสนอราคา', other: 'อื่นๆ',
 }
 
-async function handlePurchase(chatId: number, messageId: number, firstImage: ImageInput, x: Extraction) {
+type Supplier = { id: string; name: string }
+
+// รายชื่อซัพพลายเออร์ของ POS ให้ AI เลือก (ตัวเดียวกับที่ใบนำเข้าใช้)
+async function loadSuppliers(): Promise<Supplier[]> {
+  const { data, error } = await createAdminClient().from('suppliers').select('id, name')
+  if (error) console.error('[tax bot] suppliers error:', error)
+  return (data ?? []) as Supplier[]
+}
+
+async function handlePurchase(chatId: number, messageId: number, firstImage: ImageInput, x: Extraction, suppliers: Supplier[]) {
+  const supplier = x.supplier ? suppliers.find((s) => s.name === x.supplier) ?? null : null
   // ปี พ.ศ. ที่หลุดมา (เคยลงเป็น 2569) — แปลงให้เลยแล้วบอกเจ้าของ
   let date = /^\d{4}-\d{2}-\d{2}$/.test(x.document_date) ? x.document_date : todayBangkok()
   let yearFixed = false
@@ -133,6 +143,7 @@ async function handlePurchase(chatId: number, messageId: number, firstImage: Ima
     type: 'expense',
     amount: x.amount,
     vendor: x.vendor.trim() || null,
+    supplier_id: supplier?.id ?? null,
     transaction_date: date,
     category: x.category || null,
     receipt_image_url: receiptPath,
@@ -167,7 +178,9 @@ async function handlePurchase(chatId: number, messageId: number, firstImage: Ima
   await sendMessage(chatId,
     'บันทึกร่างแล้ว รอตรวจใน POS:\n'
     + `💸 รายจ่าย: ฿${x.amount}\n`
-    + `ร้าน: ${x.vendor || '-'}\n`
+    + (supplier
+      ? `บริษัท: ${supplier.name}\n`
+      : `บริษัท: ยังไม่ผูก (อ่านได้ "${x.vendor || '-'}") — เลือกตอนตรวจใน POS\n`)
     + `วันที่: ${date}\n`
     + `เอกสาร: ${docTypes}\n`
     + `หมวดหมู่: ${x.category || '-'}`
@@ -289,9 +302,10 @@ export async function POST(request: NextRequest) {
       images = [await downloadFile(fileId)]
     }
 
-    const x = await extract(images)
+    const suppliers = await loadSuppliers()
+    const x = await extract(images, suppliers.map((s) => s.name))
     if (x.kind === 'sales_report') await handleSalesReport(chatId, x)
-    else if (x.kind === 'purchase' && x.amount > 0) await handlePurchase(chatId, message.message_id, images[0], x)
+    else if (x.kind === 'purchase' && x.amount > 0) await handlePurchase(chatId, message.message_id, images[0], x, suppliers)
     else await sendMessage(chatId, 'อ่านรูปนี้ไม่ออก ลองถ่ายใหม่ให้ชัดขึ้น หรือบันทึกเองใน POS')
   } catch (err) {
     console.error('[tax bot] processing error:', err)

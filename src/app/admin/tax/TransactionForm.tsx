@@ -5,23 +5,8 @@ import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
 import { createTransaction, updateTransaction, confirmTransaction, deleteTransaction } from './actions'
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, suspiciousDate, type TaxTransaction, type TaxTransactionType } from '@/lib/tax/types'
-
-// ชื่อบริษัทที่ AI อ่านมาหน้าตาต่างกันมากสำหรับเจ้าเดียวกัน ("vet agritech co., ltd." กับ
-// "บริษัท เวท อะกริเทค จำกัด (vet agritech co., ltd.)") — จัดอันดับชื่อที่มีในระบบตามจำนวนคำเด่นที่ตรงกัน
-// แทนการหาข้อความตรงตัว ไม่งั้นชื่อที่ AI เติมมาให้จะไม่ตรงอะไรเลย คำที่ทุกบริษัทมีไม่นับ
-const GENERIC_VENDOR_WORDS = new Set([
-  'บริษัท', 'จำกัด', 'มหาชน', 'หจก', 'ห้างหุ้นส่วนจำกัด',
-  'co', 'ltd', 'company', 'limited', 'inc', 'corp', 'group', 'the',
-])
-
-function vendorTokens(name: string) {
-  return name
-    .toLowerCase()
-    .replace(/[()[\],./&'"+-]+/g, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length > 1 && !GENERIC_VENDOR_WORDS.has(t))
-}
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, suspiciousDate, type SupplierOption, type TaxTransaction, type TaxTransactionType } from '@/lib/tax/types'
+import SupplierPicker from './SupplierPicker'
 
 const inputClass = 'w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#C4865A]/40'
 const labelClass = 'block text-xs font-medium text-gray-600 mb-1'
@@ -29,13 +14,13 @@ const labelClass = 'block text-xs font-medium text-gray-600 mb-1'
 export default function TransactionForm({
   mode,
   transaction,
-  vendorNames = [],
+  suppliers = [],
   receiptUrl = null,
   returnTo = null,
 }: {
   mode: 'create' | 'edit' | 'confirm'
   transaction?: TaxTransaction
-  vendorNames?: string[]
+  suppliers?: SupplierOption[]
   /** signed URL จาก server — bucket เป็น private */
   receiptUrl?: string | null
   /** เปิดมาจากหน้ากรอง (เช่นบริษัทเดียว) ให้บันทึกแล้วกลับไปที่นั่น */
@@ -45,34 +30,15 @@ export default function TransactionForm({
   const [loading, setLoading] = useState(false)
   const [type, setType] = useState<TaxTransactionType>(transaction?.type ?? 'expense')
   const [amount, setAmount] = useState(transaction?.amount?.toString() ?? '')
-  const [vendor, setVendor] = useState(transaction?.vendor ?? '')
+  const [supplier, setSupplier] = useState<SupplierOption | null>(transaction?.supplier ?? null)
   const [date, setDate] = useState(transaction?.transaction_date ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' }))
   const [category, setCategory] = useState(transaction?.category ?? '')
   const [description, setDescription] = useState(transaction?.description ?? '')
-  const [vendorOpen, setVendorOpen] = useState(false)
   const [zoom, setZoom] = useState(false)
 
   const categories = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES
   const backTo = returnTo ?? '/admin/tax/transactions'
   const dateWarn = suspiciousDate(date)
-
-  // ช่องว่าง = แสดงบริษัทที่ใช้บ่อยก่อน · พิมพ์แล้ว = ชื่อที่ใกล้สุดขึ้นก่อน ที่เหลือยังเลื่อนดูได้
-  const query = vendor.trim().toLowerCase()
-  const queryTokens = vendorTokens(query)
-  const suggestions = !vendorOpen
-    ? []
-    : vendorNames
-        .filter((n) => n.toLowerCase() !== query)
-        .map((n) => {
-          const lower = n.toLowerCase()
-          if (!query) return { name: n, score: 0 }
-          if (lower.includes(query)) return { name: n, score: 100 }
-          const tokens = vendorTokens(lower)
-          return { name: n, score: queryTokens.filter((q) => tokens.some((t) => t === q || t.includes(q) || q.includes(t))).length }
-        })
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 8)
-        .map((v) => v.name)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -86,9 +52,18 @@ export default function TransactionForm({
       })
       if (!ok.confirmed) return
     }
+    if (mode === 'confirm' && type === 'expense' && !supplier) {
+      const ok = await confirmDialog({
+        title: 'ยังไม่ได้เลือกบริษัท',
+        message: 'รายจ่ายที่ไม่ผูกซัพพลายเออร์จะไปอยู่กลุ่ม "ยังไม่ผูก" ในหน้าแยกตามบริษัท\nยืนยันต่อโดยไม่เลือกบริษัท?',
+        confirmLabel: 'ยืนยันต่อ',
+        tone: 'primary',
+      })
+      if (!ok.confirmed) return
+    }
     setLoading(true)
     try {
-      const input = { type, amount: Number(amount), vendor, transaction_date: date, category, description }
+      const input = { type, amount: Number(amount), supplier_id: supplier?.id ?? null, transaction_date: date, category, description }
       let destination = backTo
       if (mode === 'create') {
         await createTransaction(input)
@@ -171,31 +146,11 @@ export default function TransactionForm({
           </div>
         </div>
 
-        <div className="relative">
-          <label className={labelClass}>บริษัท / ร้าน</label>
-          <input
-            value={vendor}
-            onChange={(e) => { setVendor(e.target.value); setVendorOpen(true) }}
-            onFocus={() => setVendorOpen(true)}
-            onBlur={() => setTimeout(() => setVendorOpen(false), 150)}
-            placeholder={vendorNames.length ? 'พิมพ์ หรือแตะเพื่อเลือกชื่อที่มีในระบบ' : ''}
-            className={inputClass}
-          />
-          {suggestions.length > 0 && (
-            <ul className="absolute z-20 mt-1 w-full max-h-60 overflow-y-auto rounded-lg border border-gray-200 bg-white shadow-lg">
-              <li className="px-3 py-1 text-[11px] text-gray-400 border-b border-gray-100">บริษัทที่มีในระบบ — แตะเพื่อใช้ชื่อเดียวกัน</li>
-              {suggestions.map((n) => (
-                <li key={n}>
-                  <button
-                    type="button"
-                    onMouseDown={() => { setVendor(n); setVendorOpen(false) }}
-                    className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-[#FDF6EE] break-words"
-                  >
-                    {n}
-                  </button>
-                </li>
-              ))}
-            </ul>
+        <div>
+          <label className={labelClass}>บริษัท (ซัพพลายเออร์)</label>
+          <SupplierPicker suppliers={suppliers} value={supplier} onChange={setSupplier} />
+          {transaction?.vendor && transaction.vendor !== supplier?.name && (
+            <p className="text-[11px] text-gray-400 mt-1 break-words">ชื่อในเอกสาร: {transaction.vendor}</p>
           )}
         </div>
 

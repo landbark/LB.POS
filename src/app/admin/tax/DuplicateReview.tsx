@@ -6,7 +6,7 @@ import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { confirmDialog } from '@/lib/confirm'
 import { resolveDuplicate } from './actions'
-import { formatBaht, type TaxTransaction } from '@/lib/tax/types'
+import { formatBaht, type TaxTransaction, displayVendor } from '@/lib/tax/types'
 
 const keepButton = 'w-full rounded-lg border border-gray-200 bg-white py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50'
 
@@ -30,7 +30,7 @@ function DocumentCard({ label, transaction, receiptUrl, accent, action }: {
       )}
       <div className="text-base font-bold text-gray-900">฿{formatBaht(transaction.amount)}</div>
       <dl className="text-xs text-gray-500 space-y-0.5">
-        <div>บริษัท: <span className="text-gray-800">{transaction.vendor || '-'}</span></div>
+        <div>บริษัท: <span className="text-gray-800">{displayVendor(transaction) || '-'}</span></div>
         <div>วันที่: <span className="text-gray-800">{new Date(transaction.transaction_date).toLocaleDateString('th-TH')}</span></div>
         <div>หมวดหมู่: <span className="text-gray-800">{transaction.category || '-'}</span></div>
       </dl>

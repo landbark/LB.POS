@@ -1,9 +1,10 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { getTransaction, getVendorNames } from '../../actions'
+import { getTransaction, getSuppliers } from '../../actions'
 import { getTaxReceiptUrl } from '@/lib/tax/receipts'
 import TransactionForm from '../../TransactionForm'
 import DuplicateReview from '../../DuplicateReview'
+import { displayVendor } from '@/lib/tax/types'
 
 // from ไปจบที่ router.push — รับเฉพาะ path ภายในหน้าภาษี
 function safeReturnTo(from?: string) {
@@ -20,7 +21,7 @@ export default async function TaxTransactionPage({
   const { id } = await params
   const { from } = await searchParams
   const returnTo = safeReturnTo(from)
-  const [transaction, vendorNames] = await Promise.all([getTransaction(id), getVendorNames()])
+  const [transaction, suppliers] = await Promise.all([getTransaction(id), getSuppliers()])
   if (!transaction) notFound()
 
   // อาจซ้ำ: ยังแก้ไม่ได้ ต้องตัดสินก่อนว่าเป็นเอกสารของบิลเดิม หรือเป็นบิลใหม่
@@ -52,7 +53,7 @@ export default async function TaxTransactionPage({
         <p className="text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
           มีรายการยอดเท่ากันวันใกล้กัน:{' '}
           <Link href={`/admin/tax/transactions/${similar.id}`} className="font-semibold underline">
-            {similar.vendor || '-'} · {similar.transaction_date}
+            {displayVendor(similar) || '-'} · {similar.transaction_date}
           </Link>{' '}
           — ถ้าเป็นบิลเดียวกัน (เช่น ใบเสนอราคากับใบเสร็จ) ให้ลบใบนี้แทนการยืนยัน
         </p>
@@ -61,7 +62,7 @@ export default async function TaxTransactionPage({
         key={transaction.id}
         mode={transaction.status === 'pending' ? 'confirm' : 'edit'}
         transaction={transaction}
-        vendorNames={vendorNames}
+        suppliers={suppliers}
         receiptUrl={receiptUrl}
         returnTo={returnTo}
       />

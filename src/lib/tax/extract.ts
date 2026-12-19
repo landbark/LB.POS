@@ -10,6 +10,8 @@ const DOCUMENT_TYPES = ['delivery_note', 'tax_invoice', 'receipt', 'quotation', 
 export interface Extraction {
   kind: 'purchase' | 'sales_report' | 'unreadable'
   vendor: string
+  /** ชื่อซัพพลายเออร์ใน POS ที่ตรงกับเอกสาร — "" = ไม่มีตัวไหนตรง */
+  supplier: string
   document_date: string
   amount: number
   category: string
@@ -25,11 +27,13 @@ export interface Extraction {
 
 // structured outputs แทน tool_choice: any — Opus/Sonnet 5.5 ไม่รับการบังคับเรียก tool แล้ว
 // schema แบนชั้นเดียว ช่องที่ไม่เกี่ยวกับชนิดเอกสารให้ตอบ 0 / "" แทนการใช้ anyOf
-const OUTPUT_SCHEMA = {
+// supplier เป็น enum จากรายชื่อซัพพลายเออร์จริง — AI ตอบได้แค่ชื่อที่มี หรือ "" ไม่แต่งชื่อใหม่
+const outputSchema = (supplierNames: string[]) => ({
   type: 'object',
   properties: {
     kind: { type: 'string', enum: ['purchase', 'sales_report', 'unreadable'] },
     vendor: { type: 'string' },
+    supplier: { type: 'string', enum: [...new Set(['', ...supplierNames])] },
     document_date: { type: 'string' },
     amount: { type: 'number' },
     category: { type: 'string', enum: [...EXPENSE_CATEGORIES] },
@@ -43,11 +47,11 @@ const OUTPUT_SCHEMA = {
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
   required: [
-    'kind', 'vendor', 'document_date', 'amount', 'category', 'document_types',
+    'kind', 'vendor', 'supplier', 'document_date', 'amount', 'category', 'document_types',
     'report_year', 'report_month', 'cash_amount', 'transfer_amount', 'qr_amount', 'credit_amount', 'confidence',
   ],
   additionalProperties: false,
-}
+})
 
 export function todayBangkok() {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Bangkok' })
@@ -57,7 +61,7 @@ function toBase64(bytes: Uint8Array) {
   return Buffer.from(bytes).toString('base64')
 }
 
-export async function extract(images: ImageInput[]): Promise<Extraction> {
+export async function extract(images: ImageInput[], supplierNames: string[] = []): Promise<Extraction> {
   const apiKey = process.env.ANTHROPIC_API_KEY
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY not set')
 
@@ -72,6 +76,9 @@ export async function extract(images: ImageInput[]): Promise<Extraction> {
     '',
     'kind = "purchase" for a supplier document the shop bought from: delivery note (ใบส่งของ), tax invoice (ใบกำกับภาษี), receipt (ใบเสร็จรับเงิน), or a combined form.',
     '  vendor: the SELLER\'s name as printed (not the pet shop LANDBARK itself).',
+    '  supplier: the shop\'s supplier record for this purchase, chosen from the enum. Records are often in English while the document is Thai — match by meaning, not spelling.',
+    '    Zuellig Pharma (ซิลลิค ฟาร์มา) and DKSH are cold-chain distributors delivering for brands: for their documents choose the BRAND named in the "แผนก / Client" or Department field (e.g. Boehringer Ingelheim, Elanco, Intervetta), not the distributor, when that brand has a record.',
+    '    Use "" when no record clearly matches. Use "" for sales reports and unreadable images.',
     `  document_date: the document date as YYYY-MM-DD in the Gregorian calendar. Thai documents use Buddhist Era years: subtract 543 (2569 → 2026). If unreadable use ${today}.`,
     '  amount: the grand total payable in THB, including VAT.',
     '  category: best match from the enum.',
@@ -97,7 +104,7 @@ export async function extract(images: ImageInput[]): Promise<Extraction> {
     body: JSON.stringify({
       model: TAX_MODEL(),
       max_tokens: 8000,
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: OUTPUT_SCHEMA } },
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: outputSchema(supplierNames) } },
       messages: [{
         role: 'user',
         content: [

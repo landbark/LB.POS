@@ -10,7 +10,10 @@ export interface TaxTransaction {
   id: string
   type: TaxTransactionType
   amount: number
+  /** ชื่อตามที่อ่านได้จากหน้าเอกสาร — อาจไม่ตรงซัพพลายเออร์ (เช่น ซิลลิค ฟาร์มา ส่งของแทน BI/Elanco) */
   vendor: string | null
+  supplier_id: string | null
+  supplier: { id: string; name: string } | null
   transaction_date: string
   category: string | null
   description: string | null
@@ -26,7 +29,7 @@ export interface TaxTransaction {
 
 /** คอลัมน์ที่หน้าเว็บใช้ (ไม่ดึง items/ai_raw ที่ใหญ่และไม่ได้แสดงแล้ว) */
 export const TAX_TX_COLUMNS =
-  'id, type, amount, vendor, transaction_date, category, description, receipt_image_url, source, status, telegram_message_id, duplicate_of, created_at, confirmed_at'
+  'id, type, amount, vendor, supplier_id, supplier:suppliers(id, name), transaction_date, category, description, receipt_image_url, source, status, telegram_message_id, duplicate_of, created_at, confirmed_at'
 
 export interface TaxSettings {
   id: number
@@ -58,10 +61,30 @@ export interface MonthlySalary {
   amount: number
 }
 
+/** ชื่อที่แสดง: ซัพพลายเออร์ที่ผูกไว้ ไม่งั้นชื่อที่อ่านจากเอกสาร */
+export function displayVendor(t: Pick<TaxTransaction, 'vendor' | 'supplier'>) {
+  return t.supplier?.name ?? t.vendor ?? null
+}
+
+export interface SupplierOption {
+  id: string
+  name: string
+}
+
+/**
+ * แถวในหน้าแยกตามบริษัท — key: `s:<supplier id>` = ผูกแล้ว, `v:<ชื่อในเอกสาร>` = ยังไม่ผูก
+ * (รวมยอดตามซัพพลายเออร์ ชื่อที่ AI อ่านมาต่างกันจะไม่แตกเป็นหลายบรรทัดอีก)
+ */
 export interface VendorSummary {
+  key: string
   vendor: string
+  linked: boolean
   total: number
   count: number
+}
+
+export function vendorFilterHref(key: string) {
+  return key.startsWith('s:') ? `supplier=${encodeURIComponent(key.slice(2))}` : `vendor=${encodeURIComponent(key.slice(2))}`
 }
 
 export const EXPENSE_CATEGORIES = [

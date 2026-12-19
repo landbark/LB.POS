@@ -11,6 +11,7 @@ import {
   type MonthlyIncome,
   type MonthlySalary,
   type PaymentMethodKey,
+  type SupplierOption,
   type TaxSettings,
   type TaxTransaction,
   type TaxTransactionStatus,
@@ -39,12 +40,17 @@ export async function listTransactions(filters: {
   year?: number
   month?: number
   status?: TaxTransactionStatus
+  /** supplier id */
+  supplier?: string
+  /** ชื่อในเอกสารของรายการที่ยังไม่ผูกซัพพลายเออร์ */
   vendor?: string
 } = {}): Promise<TaxTransaction[]> {
   const supabase = await db()
   let query = supabase.from('tax_transactions').select(TAX_TX_COLUMNS).order('transaction_date', { ascending: false })
   if (filters.status) query = query.eq('status', filters.status)
-  if (filters.vendor) {
+  if (filters.supplier) query = query.eq('supplier_id', filters.supplier)
+  else if (filters.vendor) {
+    query = query.is('supplier_id', null)
     query = filters.vendor === NO_VENDOR ? query.is('vendor', null) : query.eq('vendor', filters.vendor)
   }
   if (filters.year) {
@@ -53,13 +59,13 @@ export async function listTransactions(filters: {
   }
   const { data, error } = await query
   if (error) throw error
-  return data as TaxTransaction[]
+  return data as unknown as TaxTransaction[]
 }
 
 export async function getTransaction(id: string): Promise<TaxTransaction | null> {
   const supabase = await db()
   const { data } = await supabase.from('tax_transactions').select(TAX_TX_COLUMNS).eq('id', id).maybeSingle()
-  return (data as TaxTransaction | null) ?? null
+  return (data as unknown as TaxTransaction | null) ?? null
 }
 
 export async function countByStatus(status: TaxTransactionStatus): Promise<number> {
@@ -74,7 +80,7 @@ export async function countByStatus(status: TaxTransactionStatus): Promise<numbe
 export interface TransactionInput {
   type: TaxTransactionType
   amount: number
-  vendor?: string | null
+  supplier_id?: string | null
   transaction_date: string
   category?: string | null
   description?: string | null
@@ -82,7 +88,7 @@ export interface TransactionInput {
 
 function clean(input: Partial<TransactionInput>) {
   const out: Record<string, unknown> = { ...input }
-  if ('vendor' in input) out.vendor = input.vendor?.trim() || null
+  if ('supplier_id' in input) out.supplier_id = input.supplier_id || null
   if ('category' in input) out.category = input.category || null
   if ('description' in input) out.description = input.description?.trim() || null
   if ('amount' in input && !(Number(input.amount) > 0)) throw new Error('กรุณากรอกจำนวนเงิน')
@@ -276,58 +282,63 @@ export async function getYearTotals(year: number) {
 
 export async function getVendorSummary(year: number): Promise<VendorSummary[]> {
   const expenses = (await listTransactions({ year, status: 'confirmed' })).filter((t) => t.type === 'expense')
-  const byVendor = new Map<string, VendorSummary>()
+  const byKey = new Map<string, VendorSummary>()
   for (const t of expenses) {
     const vendor = t.vendor?.trim() || NO_VENDOR
-    const row = byVendor.get(vendor) ?? { vendor, total: 0, count: 0 }
+    const key = t.supplier ? `s:${t.supplier.id}` : `v:${vendor}`
+    const row = byKey.get(key) ?? { key, vendor: t.supplier?.name ?? vendor, linked: !!t.supplier, total: 0, count: 0 }
     row.total += Number(t.amount)
     row.count += 1
-    byVendor.set(vendor, row)
+    byKey.set(key, row)
   }
-  return [...byVendor.values()].sort((a, b) => b.total - a.total)
+  return [...byKey.values()].sort((a, b) => b.total - a.total)
 }
 
-// ชื่อบริษัทที่เคยบันทึก (ใช้บ่อยขึ้นก่อน) — ให้ช่องบริษัทเลือกชื่อเดิม ไม่แตกเป็นหลายชื่อไทย/อังกฤษ
-export async function getVendorNames(): Promise<string[]> {
+// ซัพพลายเออร์ทั้งหมดของ POS — ที่ใช้ในภาษีบ่อยขึ้นก่อน
+export async function getSuppliers(): Promise<SupplierOption[]> {
   const supabase = await db()
-  const { data, error } = await supabase.from('tax_transactions').select('vendor').eq('type', 'expense').not('vendor', 'is', null)
+  const [{ data, error }, { data: used }] = await Promise.all([
+    supabase.from('suppliers').select('id, name').order('name'),
+    supabase.from('tax_transactions').select('supplier_id').not('supplier_id', 'is', null),
+  ])
   if (error) throw error
-  const byKey = new Map<string, { name: string; count: number }>()
-  for (const row of data as { vendor: string | null }[]) {
-    const vendor = row.vendor?.trim()
-    if (!vendor) continue
-    const key = vendor.toLowerCase().replace(/\s+/g, ' ')
-    const entry = byKey.get(key) ?? { name: vendor, count: 0 }
-    entry.count += 1
-    byKey.set(key, entry)
-  }
-  return [...byKey.values()]
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'th'))
-    .map((v) => v.name)
+  const uses = new Map<string, number>()
+  for (const r of (used ?? []) as { supplier_id: string }[]) uses.set(r.supplier_id, (uses.get(r.supplier_id) ?? 0) + 1)
+  return (data as SupplierOption[]).sort((a, b) => (uses.get(b.id) ?? 0) - (uses.get(a.id) ?? 0) || a.name.localeCompare(b.name, 'th'))
 }
 
-// รวมหลายชื่อบริษัท (ที่ AI อ่านมาไม่ตรงกัน) ให้เป็นชื่อเดียว — เลือก NO_VENDOR = ใส่ชื่อให้รายการที่ไม่มีบริษัท
-export async function renameVendors(oldVendors: string[], newName: string): Promise<number> {
-  const target = newName.trim()
-  if (!target) throw new Error('ชื่อบริษัทห้ามว่าง')
-  if (oldVendors.length === 0) return 0
-
+// เพิ่มซัพพลายเออร์จากหน้าภาษี — ไปโผล่ในหน้าซัพพลายเออร์และตอนเปิดใบนำเข้าด้วย; ชื่อซ้ำ (ไม่สนตัวพิมพ์) ใช้ตัวเดิม
+export async function createSupplier(name: string): Promise<SupplierOption> {
+  const clean = name.trim().replace(/\s+/g, ' ')
+  if (!clean) throw new Error('ชื่อบริษัทห้ามว่าง')
   const supabase = await db()
-  const { data, error } = await supabase.from('tax_transactions').select('id, vendor').eq('type', 'expense')
+  const { data: existing } = await supabase.from('suppliers').select('id, name').ilike('name', clean.replace(/[%_\\]/g, '\\$&')).limit(1)
+  if (existing?.[0]) return existing[0] as SupplierOption
+  const { data, error } = await supabase.from('suppliers').insert({ name: clean }).select('id, name').single()
   if (error) throw new Error(error.message)
+  revalidatePath('/admin/suppliers')
+  return data as SupplierOption
+}
 
-  const names = new Set(oldVendors.map((v) => v.trim()).filter(Boolean))
-  const includeEmpty = names.has(NO_VENDOR)
-  const ids = (data as { id: string; vendor: string | null }[])
-    .filter((t) => {
-      const v = t.vendor?.trim() ?? ''
-      return v ? names.has(v) && v !== target : includeEmpty
-    })
-    .map((t) => t.id)
-  if (ids.length === 0) return 0
-
-  const { error: updateError } = await supabase.from('tax_transactions').update({ vendor: target }).in('id', ids)
-  if (updateError) throw new Error(updateError.message)
+// ผูกหลายแถวในหน้าแยกตามบริษัทเข้าซัพพลายเออร์เดียว (keys จาก VendorSummary.key)
+export async function assignSupplier(keys: string[], supplierId: string): Promise<number> {
+  if (!supplierId) throw new Error('กรุณาเลือกซัพพลายเออร์')
+  const supabase = await db()
+  let total = 0
+  for (const key of keys) {
+    const value = key.slice(2)
+    let query = supabase.from('tax_transactions').update({ supplier_id: supplierId }, { count: 'exact' }).eq('type', 'expense')
+    if (key.startsWith('s:')) {
+      if (value === supplierId) continue
+      query = query.eq('supplier_id', value)
+    } else {
+      query = query.is('supplier_id', null)
+      query = value === NO_VENDOR ? query.is('vendor', null) : query.eq('vendor', value)
+    }
+    const { error, count } = await query
+    if (error) throw new Error(error.message)
+    total += count ?? 0
+  }
   revalidateTax()
-  return ids.length
+  return total
 }
