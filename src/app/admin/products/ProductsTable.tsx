@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Search, X, Receipt, ScanLine } from 'lucide-react'
+import { Search, X, Receipt, ScanLine, QrCode } from 'lucide-react'
 import toast from 'react-hot-toast'
 import ProductRow from './ProductRow'
 import ProductCard from './ProductCard'
@@ -110,6 +110,21 @@ export default function ProductsTable({ products, initialKind = '' }: { products
       else next.add(id)
       return next
     })
+  }
+
+  /** เปิดหน้าพิมพ์ฉลาก QR ของตัวที่ติ๊กไว้ในแท็บใหม่ — ค่าบริการไม่มีของให้ติดฉลาก ข้ามไป */
+  function printLabels() {
+    const ids = products.filter((p) => picked.has(p.id) && !p.is_service).map((p) => p.id)
+    if (ids.length === 0) {
+      toast.error('ที่เลือกไว้เป็นค่าบริการทั้งหมด ไม่มีสินค้าให้พิมพ์ฉลาก')
+      return
+    }
+    // id ละ 37 ตัวอักษร — เกินราว 200 ตัว URL จะยาวจนบางเบราว์เซอร์ตัดทิ้ง
+    if (ids.length > 200) {
+      toast.error(`เลือกไว้ ${count(ids.length)} ตัว มากเกินไป — พิมพ์ทีละไม่เกิน 200 ตัว`)
+      return
+    }
+    window.open(`/print/sku-label?ids=${ids.join(',')}`, '_blank')
   }
 
   /** ตั้งค่า VAT ให้ทุกตัวที่ติ๊กไว้ — true = มี, false = ไม่มี, null = ใช้ตามหมวดหมู่ */
@@ -403,6 +418,15 @@ export default function ProductsTable({ products, initialKind = '' }: { products
               className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40"
             >
               ล้างราคาบูธ
+            </button>
+            <span className="h-5 w-px bg-blue-200" aria-hidden />
+            <button
+              onClick={printLabels}
+              title="พิมพ์ฉลาก QR จาก SKU ของทุกตัวที่เลือก — ใส่จำนวนชิ้นในหน้าถัดไป"
+              className="flex items-center gap-1 rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-700"
+            >
+              <QrCode size={13} />
+              พิมพ์ฉลาก
             </button>
             <button
               onClick={() => setPicked(new Set())}

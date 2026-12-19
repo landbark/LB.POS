@@ -805,7 +805,9 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
   // ("ชามอาหารน้องหมีชมพู BL095") ส่วนเครื่องยิงต่อท้ายติดกันเลยไม่มีเว้นวรรค
   // ยกเว้นบาร์โค้ดตัวเลขล้วนยาวๆ ซึ่งยังไงก็ไม่ใช่คำที่คนพิมพ์ จะมีเว้นวรรคนำหน้าก็ยอมรับ
   function findScannedCode(text: string) {
-    for (let start = 0; start <= text.length - SCAN_MIN_LEN; start++) {
+    // ทั้งก้อน (start = 0) ลองเสมอแม้สั้นกว่า SCAN_MIN_LEN — ฉลาก QR ของ SKU สั้น ๆ ยิงแล้วต้องติด
+    // ส่วนหางสั้น ๆ ไม่ลอง เพราะคำค้นที่พิมพ์ค้างไว้ลงท้ายด้วยตัวอักษรไม่กี่ตัวที่บังเอิญตรง SKU ได้
+    for (let start = 0; start === 0 || start <= text.length - SCAN_MIN_LEN; start++) {
       const code = text.slice(start)
       // ขึ้นต้นด้วยเว้นวรรค = ตำแหน่งนี้ข้ามไป เดี๋ยววนไปเจอที่ตัวอักษรถัดไปเอง
       // (ถ้าไม่ข้าม findExact จะ trim ให้แล้วตรงทันที กฎเว้นวรรคข้างล่างก็ไม่มีผล)

@@ -111,12 +111,14 @@ export function findByBarcode<T extends { barcode: string | null; product_units?
   products: T[],
   code: string,
 ): { product: T; unit: ProductUnit | null } | null {
-  const q = code.trim()
+  // ไม่สนตัวพิมพ์เล็กใหญ่ — เครื่องยิงที่ติด Caps Lock ส่งตัวอักษรกลับด้านมา
+  const q = code.trim().toLowerCase()
   if (!q) return null
-  const direct = products.find((p) => p.barcode === q)
+  const same = (barcode: string | null) => !!barcode && barcode.trim().toLowerCase() === q
+  const direct = products.find((p) => same(p.barcode))
   if (direct) return { product: direct, unit: null }
   for (const p of products) {
-    const hit = unitsOf(p).find((u) => u.barcode === q)
+    const hit = unitsOf(p).find((u) => same(u.barcode))
     if (hit) return { product: p, unit: hit }
   }
   return null

@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
+import { QrCode } from 'lucide-react'
 import { getMarketplaceChannels } from '@/lib/marketplace'
 import ProductForm from '../ProductForm'
 import LotManager from './LotManager'
@@ -39,7 +40,20 @@ export default async function EditProductPage({
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-gray-900 mb-6">แก้ไขสินค้า</h1>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-gray-900">แก้ไขสินค้า</h1>
+        {/* ฉลาก QR จาก SKU — สำหรับของที่ไม่มีบาร์โค้ดโรงงาน */}
+        {!product.is_service && (
+          <a
+            href={`/print/sku-label?ids=${id}`}
+            target="_blank"
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap bg-white border border-gray-200 hover:border-gray-300 text-gray-700 text-sm font-medium px-4 py-2 rounded-lg transition-colors"
+          >
+            <QrCode size={16} />
+            พิมพ์ฉลาก
+          </a>
+        )}
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <ProductForm categories={categories ?? []} units={units ?? []} suppliers={suppliers ?? []} product={product} />
         <LotManager productId={id} lots={product.product_lots ?? []} unit={product.unit} userId={user?.id ?? ''} />
