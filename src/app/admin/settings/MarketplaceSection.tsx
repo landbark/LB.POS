@@ -15,7 +15,9 @@ const PLATFORMS = [
     idLabel: 'Partner ID',
     keyLabel: 'Partner Key',
     buttonClass: 'bg-orange-500 hover:bg-orange-600',
-    // ยังยิง API ไม่ได้ แต่ตั้งกฎกันชนไว้ได้ — ไฟล์ Mass Update ที่หน้าสินค้าใช้ตัวเลขชุดนี้
+    // Shopee ไม่เปิด Open Platform ให้ร้านรายย่อย — ต่อ API ไม่ได้ ไม่มีปุ่มเชื่อมต่อ
+    // แต่ตั้งกฎกันชนไว้ได้ — ไฟล์ Mass Update ที่หน้าสินค้าใช้ตัวเลขชุดนี้
+    canConnect: false,
     canStockRule: true,
     stockRuleNote:
       'Shopee ยังต่อ API ไม่ได้ ตัวเลขนี้ใช้ตอนเติมสต็อกลงไฟล์ Mass Update ที่หน้า สินค้า → ปุ่ม Shopee',
@@ -27,6 +29,7 @@ const PLATFORMS = [
     keyLabel: 'App Secret',
     buttonClass: 'bg-blue-600 hover:bg-blue-700',
     // Lazada เท่านั้นที่ต่อ API ซิงค์สต็อกได้จริง — Shopee ไม่เปิด Open Platform ให้ร้านรายย่อย
+    canConnect: true,
     canStockRule: true,
     canSyncStock: true,
   },
@@ -40,7 +43,7 @@ export default function MarketplaceSection({ channels }: { channels: Marketplace
         <h2 className="text-lg font-semibold text-gray-900">ช่องทางขายออนไลน์</h2>
       </div>
       <p className="text-xs text-gray-500 mb-4">
-        เชื่อมต่อร้าน Shopee/Lazada เพื่อตัดสต็อคอัตโนมัติ — ต้องสมัคร Developer App ของแพลตฟอร์มเองก่อน (ดูขั้นตอนจาก Claude ในแชท)
+        เชื่อมต่อร้าน Lazada เพื่อตัดสต็อคอัตโนมัติ — ต้องสมัคร Developer App ของแพลตฟอร์มเองก่อน (ดูขั้นตอนจาก Claude ในแชท) · Shopee ต่อ API ไม่ได้ ตั้งได้แค่กฎกันชนสต็อก
       </p>
 
       <div className="space-y-3">
@@ -75,6 +78,7 @@ function ChannelCard({
     idLabel: string
     keyLabel: string
     buttonClass: string
+    canConnect: boolean
     canStockRule?: boolean
     canSyncStock?: boolean
     stockRuleNote?: string
@@ -116,7 +120,7 @@ function ChannelCard({
     <div className="border border-gray-100 rounded-lg p-4">
       <div className="flex items-center justify-between mb-2">
         <p className="font-medium text-gray-900">{config.label}</p>
-        {channel?.connected ? (
+        {!config.canConnect ? null : channel?.connected ? (
           <span className="inline-flex text-xs px-2 py-0.5 rounded-full font-medium bg-green-100 text-green-700">
             เชื่อมต่อแล้ว{channel.shop_id ? ` (ร้าน ${channel.shop_id})` : ''}
           </span>
@@ -127,23 +131,23 @@ function ChannelCard({
         )}
       </div>
 
-      {status === 'connected' && (
+      {config.canConnect && status === 'connected' && (
         <div className="flex items-center gap-2 bg-green-50 text-green-700 text-sm rounded-lg px-3 py-2 mb-3">
           <CheckCircle2 size={16} /> เชื่อมต่อร้าน {config.label} สำเร็จแล้ว
         </div>
       )}
-      {status === 'error' && (
+      {config.canConnect && status === 'error' && (
         <div className="bg-red-50 text-red-700 text-sm rounded-lg px-3 py-2 mb-3">
           เชื่อมต่อไม่สำเร็จ: {searchParams.get('message') ?? 'เกิดข้อผิดพลาด'}
         </div>
       )}
-      {status === 'missing_credentials' && (
+      {config.canConnect && status === 'missing_credentials' && (
         <div className="bg-amber-50 text-amber-700 text-sm rounded-lg px-3 py-2 mb-3">
           กรุณาใส่ {config.idLabel}/{config.keyLabel} ก่อนกดเชื่อมต่อร้าน
         </div>
       )}
 
-      {!showForm ? (
+      {!config.canConnect ? null : !showForm ? (
         <button onClick={() => setShowForm(true)} className="text-sm text-blue-600 hover:text-blue-700 font-medium">
           {channel ? `แก้ไข ${config.idLabel}/${config.keyLabel}` : `ใส่ ${config.idLabel}/${config.keyLabel}`}
         </button>
@@ -173,7 +177,7 @@ function ChannelCard({
         </div>
       )}
 
-      {channel && !channel.connected && !showForm && (
+      {config.canConnect && channel && !channel.connected && !showForm && (
         <a
           href={`/api/${config.platform}/authorize`}
           className={`mt-3 inline-flex items-center gap-1.5 ${config.buttonClass} text-white text-sm font-medium px-4 py-2 rounded-lg`}

@@ -25,7 +25,7 @@ function today() {
  *   (จับคู่ด้วย SKU ทุกแถวในไฟล์ ไม่ดูธง — แถวที่อยู่ในไฟล์คือสิ่งที่ลงขายบน Shopee อยู่แล้ว)
  * - ไฟล์รายการ: CSV ราคา/สต็อกฝั่งเรา ของสินค้าที่ติดธงไว้ ไว้เทียบตาหรือกรอกมือ
  *
- * ยังไม่ยิง Shopee API ให้ตรงๆ เพราะต้องมี Partner ID/Key และต้องให้ร้านกดอนุญาตก่อน (src/lib/shopee.ts รออยู่)
+ * ไม่ยิง Shopee API ตรงๆ เพราะ Shopee ไม่เปิด Open Platform ให้ร้านรายย่อย — ไฟล์ Mass Update คือทางเดียว
  */
 export default function ShopeeButton({ products, rule }: { products: Product[]; rule: StockRule }) {
   const flagged = products.filter((p) => p.on_shopee)
