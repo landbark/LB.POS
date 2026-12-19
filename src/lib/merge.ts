@@ -3,13 +3,6 @@ import type { Customer, Pet } from '@/lib/types'
 
 export type MergeKind = 'customer' | 'pet'
 
-/** คอลัมน์ที่หน้าเปรียบเทียบเลือกทับได้ — ต้องตรงกับ whitelist ในฟังก์ชัน SQL */
-export const CUSTOMER_PICK_FIELDS = ['name', 'last_name', 'phone', 'hn', 'address'] as const
-export const PET_PICK_FIELDS = [
-  'name', 'species', 'breed', 'sex', 'birth_date', 'color', 'microchip',
-  'sterilized', 'sterilized_date', 'allergies', 'chronic_conditions', 'caution', 'notes',
-] as const
-
 /** ตารางที่อ้างถึงลูกค้า / สัตว์ → ป้ายที่พนักงานอ่านเข้าใจ */
 export const COUNT_TABLES: Record<MergeKind, { table: string; column: string; label: string }[]> = {
   customer: [

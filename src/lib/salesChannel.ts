@@ -74,12 +74,6 @@ export const CHANNEL_GROUPS: { value: ChannelGroup; label: string; channels: Sal
   { value: 'online', label: 'ออนไลน์', channels: ['online', 'shopee', 'tiktok', 'lazada'] },
 ]
 
-export const CHANNEL_GROUP_LABEL: Record<ChannelGroup, string> =
-  Object.fromEntries(CHANNEL_GROUPS.map((g) => [g.value, g.label])) as Record<ChannelGroup, string>
-
-export const CHANNEL_GROUP_CHANNELS: Record<ChannelGroup, SalesChannel[]> =
-  Object.fromEntries(CHANNEL_GROUPS.map((g) => [g.value, g.channels])) as Record<ChannelGroup, SalesChannel[]>
-
 /** สีของกลุ่ม — ใช้เป็นเส้น/ตัวเลขในการ์ดสรุป ไม่ใช่ badge รายช่องทาง */
 export const CHANNEL_GROUP_COLOR: Record<ChannelGroup, { text: string; bg: string }> = {
   store: { text: 'text-gray-700', bg: 'bg-gray-100 text-gray-600' },

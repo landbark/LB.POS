@@ -41,11 +41,6 @@ export function sumByMethod(txs: PaidTransaction[]): Record<string, number> {
   return acc
 }
 
-/** ยอดที่เข้าช่องทางเดียวจากหลายบิล เช่น เงินสดที่ต้องมีในลิ้นชัก */
-export function sumOfMethod(txs: PaidTransaction[], method: PaymentMethod) {
-  return sumByMethod(txs)[method] ?? 0
-}
-
 /** ชื่อไทยของแต่ละช่องทางรับเงิน — ใช้ร่วมกันทุกหน้า */
 export const PAYMENT_LABEL: Record<PaymentMethod, string> = {
   cash: 'เงินสด',

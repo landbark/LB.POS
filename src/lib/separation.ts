@@ -59,16 +59,6 @@ export function severanceDays(start: string, lastDay: string) {
   return 400
 }
 
-export const SEVERANCE_TIERS = [
-  ['ไม่ถึง 120 วัน', 0],
-  ['120 วัน – ไม่ถึง 1 ปี', 30],
-  ['1 – ไม่ถึง 3 ปี', 90],
-  ['3 – ไม่ถึง 6 ปี', 180],
-  ['6 – ไม่ถึง 10 ปี', 240],
-  ['10 – ไม่ถึง 20 ปี', 300],
-  ['20 ปีขึ้นไป', 400],
-] as const
-
 /** ค่าจ้างรายวันของคนรายเดือน = เงินเดือน ÷ 30 */
 export const dailyWage = (salary: number) => Number(salary) / 30
 
@@ -176,7 +166,3 @@ export function payDeadline(lastDay: string) {
   d.setUTCDate(d.getUTCDate() + 3)
   return iso(d)
 }
-
-/** ยังทำงานอยู่ ณ วันนั้นไหม (ยังไม่เลยวันสุดท้าย) */
-export const stillWorking = (e: { active: boolean; end_date?: string | null }, today: string) =>
-  e.active || (!!e.end_date && e.end_date >= today)

@@ -397,12 +397,6 @@ const EVENT_COLUMN: Record<NotifyEvent, string> = {
 
 export type RecipientRole = 'owner' | 'staff' | 'vet'
 
-export const RECIPIENT_ROLE_LABEL: Record<RecipientRole, string> = {
-  owner: 'เจ้าของ',
-  staff: 'พนักงาน',
-  vet: 'สัตวแพทย์',
-}
-
 // ใครได้ข้อความเรื่องไหน — ยอดขาย/เงินในกะ ส่งเจ้าของอย่างเดียว, นัดหมายส่งหมอด้วย
 const EVENT_ROLES: Record<NotifyEvent, readonly RecipientRole[]> = {
   new_order: ['owner', 'staff'],

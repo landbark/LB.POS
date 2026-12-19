@@ -64,22 +64,3 @@ export function subscribeBoothTrip(onChange: () => void) {
     boothTripListeners.delete(onChange)
   }
 }
-
-export interface BoothLine {
-  taken: number
-  /** ขายได้จากบิลในรอบนี้ */
-  sold: number
-  /** กรอกในใบคืน (null = ยังไม่ได้กรอก) */
-  returned: number | null
-}
-
-/** ควรเหลือกลับเท่าไร = เอาไป − ขายได้ (ติดลบได้ถ้าขายเกินที่เบิก เช่น หยิบเพิ่มทีหลัง) */
-export const shouldReturn = (line: BoothLine) => line.taken - line.sold
-
-/**
- * ของที่หายไป = ควรเหลือ − คืนจริง
- *
- * ค่าบวก = หาย (ตัดสต็อกออก), ค่าลบ = คืนมากกว่าที่ควร (เอาไปเพิ่มโดยไม่ได้ลงใบเบิก) ไม่ตัดอะไร
- */
-export const missingQty = (line: BoothLine) =>
-  line.returned == null ? 0 : Math.max(0, shouldReturn(line) - line.returned)

@@ -17,4 +17,3 @@ export interface Section {
 }
 
 export const SECTIONS = guide.sections as Section[]
-export const UPDATED = guide.updated

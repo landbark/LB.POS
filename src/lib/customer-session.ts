@@ -80,12 +80,6 @@ export const createSessionValue = (customerId: string, lineUserId: string) =>
   signValue(`${customerId}|${lineUserId}`, SESSION_MAX_AGE)
 export const createPendingValue = (data: string) => signValue(data, PENDING_MAX_AGE)
 
-/** id ลูกค้าจากคุกกี้ (ตรวจลายเซ็น + วันหมดอายุ) — ยังไม่เทียบกับ LINE ที่ผูกอยู่ */
-export async function getCustomerId(): Promise<string | null> {
-  const raw = await readSignedValue((await cookies()).get(CUSTOMER_COOKIE)?.value)
-  return raw ? raw.split('|')[0] : null
-}
-
 export interface CustomerSession {
   id: string
   /** ร้านยืนยันแล้วว่าเป็นเจ้าของบัญชีจริง — false = เห็นแต้ม/ประวัติ/ที่อยู่ไม่ได้ */

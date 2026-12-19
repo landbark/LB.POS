@@ -28,10 +28,6 @@ export const unitNameOf = (product: Product, unit: ProductUnit | null | undefine
 export const unitPriceOf = (product: Product, unit: ProductUnit | null | undefined) =>
   unit ? (unit.price ?? product.price * unit.factor) : product.price
 
-/** ราคาขายตอนออกบูธคิดจากราคาบูธของหน่วยฐาน (แพ็กที่ตั้งราคาเองไว้ใช้ราคานั้นตามเดิม) */
-export const boothUnitPriceOf = (product: Product, unit: ProductUnit | null | undefined) =>
-  unit ? (unit.price ?? (product.booth_price ?? product.price) * unit.factor) : (product.booth_price ?? product.price)
-
 /** ทุนต่อแพ็ก — ไม่ได้ตั้ง = factor × ทุนฐาน */
 export const unitCostOf = (product: Product, unit: ProductUnit | null | undefined) => {
   if (!unit) return product.cost
@@ -107,9 +103,6 @@ export function purchaseUnitChoices(product: {
   return [base, ...packs]
 }
 
-/** หน่วยที่เปิดขายบนเว็บ */
-export const onlineUnitsOf = (product: Product) => unitsOf(product).filter((u) => u.sellable_online)
-
 /**
  * หาสินค้า+หน่วยจากบาร์โค้ดที่ยิงเข้ามา — บาร์โค้ดข้างกล่องคนละตัวกับข้างซอง
  * ยิงกล่องแล้วต้องได้ราคากล่องเลย ไม่ใช่ราคาซอง
@@ -127,21 +120,4 @@ export function findByBarcode<T extends { barcode: string | null; product_units?
     if (hit) return { product: p, unit: hit }
   }
   return null
-}
-
-/** ข้อความคงเหลือเป็นหน่วยใหญ่ลงหน่วยเล็ก เช่น "3 ลัง 2 กล่อง 5 ซอง" */
-export function describeStock(product: Product, baseStock: number): string {
-  const units = unitsOf(product)
-  if (units.length === 0 || baseStock <= 0) return `${baseStock} ${product.unit}`
-  const parts: string[] = []
-  let left = baseStock
-  for (const u of [...units].sort((a, b) => b.factor - a.factor)) {
-    const n = Math.floor(left / u.factor)
-    if (n > 0) {
-      parts.push(`${n} ${u.unit_name}`)
-      left -= n * u.factor
-    }
-  }
-  if (left > 0 || parts.length === 0) parts.push(`${left} ${product.unit}`)
-  return parts.join(' ')
 }

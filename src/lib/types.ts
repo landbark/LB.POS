@@ -545,12 +545,6 @@ export interface ClinicQueueVisit {
 
 export type BoosterType = '4w' | 'annual' | 'custom'
 
-export const BOOSTER_LABELS: Record<BoosterType, string> = {
-  '4w': 'ห่าง 4 สัปดาห์',
-  annual: 'ประจำปี (วันเดิมปีถัดไป)',
-  custom: 'กำหนดเอง (วัน)',
-}
-
 export interface Vaccine {
   id: string
   /** ชื่อแสดงผล "English / ไทย" */

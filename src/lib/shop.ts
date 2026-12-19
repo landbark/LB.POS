@@ -24,9 +24,6 @@ export const ORDER_STATUS_STYLE: Record<OrderStatus, string> = {
   cancelled: 'bg-gray-200 text-gray-600',
 }
 
-/** สถานะที่ยังไม่ตัดสต็อค — ยกเลิกได้โดยไม่ต้องคืนของ */
-export const ORDER_STATUSES_BEFORE_STOCK: OrderStatus[] = ['pending_payment', 'awaiting_confirm']
-
 /** น้ำหนักแบบคร่าวๆ สำหรับหน้าลูกค้า — ทศนิยม 1 ตำแหน่งพอ ไม่ต้องเป๊ะ */
 export const formatWeightApprox = (grams: number) =>
   grams >= 1000 ? `${(Math.round(grams / 100) / 10).toFixed(1)} กก.` : `${grams} ก.`

@@ -16,9 +16,3 @@ export function isVatApplicable(product: VatProduct): boolean {
   }
   return product.categories?.vat_applicable ?? false
 }
-
-/** ราคาที่ตั้งไว้ในระบบเป็นราคาก่อน VAT — แยกยอดฐานกับ VAT ออกจากยอดขาย */
-export function splitVat(amountBeforeVat: number, rate: number) {
-  const vat = amountBeforeVat * (rate / 100)
-  return { base: amountBeforeVat, vat, total: amountBeforeVat + vat }
-}

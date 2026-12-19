@@ -1,5 +1,4 @@
 import { createClient } from '@/lib/supabase/client'
-import { REFUND_LABEL } from '@/lib/refunds'
 import type { RefundMethod } from '@/lib/types'
 
 interface UpdateRefundMethodParams {
@@ -87,9 +86,4 @@ export async function updateRefundMethod({
   // ไม่ยิงแจ้งเตือน — ปุ่มนี้เปิดให้เฉพาะเจ้าของร้าน ส่งเตือนก็เตือนตัวเอง
   // ร่องรอยการแก้อยู่ใน refund_method_original + refund_edited_by/at แล้ว
   return { error: error?.message ?? null }
-}
-
-/** ป้ายบอกว่าแก้มาจากช่องไหน ใช้โชว์ในทะเบียนเอกสาร */
-export function refundEditNote(original: RefundMethod | null): string | null {
-  return original ? `เดิมกดไว้ว่า${REFUND_LABEL[original] ?? original}` : null
 }
