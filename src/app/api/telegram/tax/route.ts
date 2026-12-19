@@ -6,8 +6,8 @@ import { extract, todayBangkok, TAX_MODEL, type Extraction, type ImageInput } fr
 import { TAX_RECEIPT_BUCKET } from '@/lib/tax/receipts'
 
 // บอท Telegram ภาษี (คนละตัวกับบอทแจ้งเตือนของร้านที่ /api/telegram/webhook)
-// รับรูป 2 แบบ: เอกสารฝั่งซื้อ (ใบส่งของ/ใบกำกับภาษี/ใบเสร็จ) → รายจ่ายรอตรวจ
-// กับแคปรายงานยอดขาย POSPOS → ยอดขายรายเดือน
+// รับรูปเอกสารฝั่งซื้อ (ใบส่งของ/ใบกำกับภาษี/ใบเสร็จ) → รายจ่ายรอตรวจ
+// ยอดขายหน้าร้านไม่ต้องส่ง: หน้าภาษีดึงจากบิลใน POS เอง (ตั้งแต่ พ.ย. 2026)
 // public ใน proxy.ts (ขึ้นต้น /api/telegram) — กันด้วย secret header + chat id ของเจ้าของ
 
 const BOT_TOKEN = () => process.env.TAX_TELEGRAM_BOT_TOKEN
@@ -187,33 +187,6 @@ async function handlePurchase(chatId: number, messageId: number, firstImage: Ima
     + (notes ? `\n${notes}` : '') + nearNote)
 }
 
-async function handleSalesReport(chatId: number, x: Extraction) {
-  let year = x.report_year
-  if (year > 2400) year -= 543
-  if (!(year > 2000 && year < 2200) || !(x.report_month >= 1 && x.report_month <= 12)) {
-    await sendMessage(chatId, 'อ่านเดือน/ปีของรายงานไม่ออก กรุณากรอกเองในหน้า "ยอดขายรายเดือน"')
-    return
-  }
-  const { error } = await createAdminClient().from('tax_monthly_income').upsert({
-    year,
-    month: x.report_month,
-    cash_amount: x.cash_amount,
-    transfer_amount: x.transfer_amount,
-    qr_amount: x.qr_amount,
-    credit_amount: x.credit_amount,
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'year,month' })
-  if (error) throw error
-
-  const total = x.cash_amount + x.transfer_amount + x.qr_amount + x.credit_amount
-  await sendMessage(chatId,
-    `บันทึกยอดขายเดือน ${x.report_month}/${year + 543} แล้ว (แทนค่าเดิมถ้ามี):\n`
-    + `💵 เงินสด: ฿${x.cash_amount}\n🏦 เงินโอน: ฿${x.transfer_amount}\n📱 คิวอาร์/พร้อมเพย์: ฿${x.qr_amount}\n💳 บัตรเครดิต: ฿${x.credit_amount}\n`
-    + `รวม: ฿${total}`
-    + (x.confidence !== 'high' ? '\n⚠️ ความมั่นใจในการอ่านต่ำ เช็กตัวเลขในหน้า "ยอดขายรายเดือน" อีกครั้ง' : '')
-    + '\n\nShopee ไม่ได้บันทึก ถ้าต้องการกรอกเองในหน้า "ยอดขายรายเดือน"')
-}
-
 const ALBUM_DEBOUNCE_MS = 2500
 
 // รูปในอัลบั้มมาเป็น webhook แยกกันทีละรูป ไม่มีสัญญาณว่ารูปไหนสุดท้าย — พัก file_id ไว้ใน DB
@@ -278,9 +251,9 @@ export async function POST(request: NextRequest) {
 
   if (message.text === '/start') {
     await sendMessage(chatId,
-      `chat id ของคุณคือ ${chatId}\n\nส่งรูปได้ 2 แบบ:\n`
-      + '1) ใบส่งของ/ใบกำกับภาษี/ใบเสร็จฝั่งซื้อ → บันทึกเป็นรายจ่ายรอตรวจใน POS (บิลหลายหน้าส่งเป็นอัลบั้มพร้อมกันได้ จะรวมเป็นรายการเดียว)\n'
-      + '2) แคปรายงานยอดขาย POSPOS → บันทึกยอดขายรายเดือนแยกช่องทางให้')
+      `chat id ของคุณคือ ${chatId}\n\n`
+      + 'ส่งรูปใบส่งของ/ใบกำกับภาษี/ใบเสร็จฝั่งซื้อ → บันทึกเป็นรายจ่ายรอตรวจใน POS (บิลหลายหน้าส่งเป็นอัลบั้มพร้อมกันได้ จะรวมเป็นรายการเดียว)\n\n'
+      + 'ยอดขายหน้าร้านกับเงินเดือนดึงจาก POS ให้เอง ไม่ต้องส่ง · Shopee/Lazada กรอกเองในหน้า "ยอดขายรายเดือน"')
     return NextResponse.json({ ok: true })
   }
 
@@ -289,7 +262,7 @@ export async function POST(request: NextRequest) {
     ? message.photo[message.photo.length - 1].file_id
     : message.document?.mime_type?.startsWith('image/') ? message.document.file_id : undefined
   if (!fileId) {
-    await sendMessage(chatId, 'ส่งรูปบิลฝั่งซื้อ หรือแคปรายงานยอดขาย POSPOS มาได้เลยครับ')
+    await sendMessage(chatId, 'ส่งรูปบิลฝั่งซื้อมาได้เลยครับ')
     return NextResponse.json({ ok: true })
   }
 
@@ -304,9 +277,8 @@ export async function POST(request: NextRequest) {
 
     const suppliers = await loadSuppliers()
     const x = await extract(images, suppliers.map((s) => s.name))
-    if (x.kind === 'sales_report') await handleSalesReport(chatId, x)
-    else if (x.kind === 'purchase' && x.amount > 0) await handlePurchase(chatId, message.message_id, images[0], x, suppliers)
-    else await sendMessage(chatId, 'อ่านรูปนี้ไม่ออก ลองถ่ายใหม่ให้ชัดขึ้น หรือบันทึกเองใน POS')
+    if (x.kind === 'purchase' && x.amount > 0) await handlePurchase(chatId, message.message_id, images[0], x, suppliers)
+    else await sendMessage(chatId, 'อ่านรูปนี้ไม่ออก ลองถ่ายใหม่ให้ชัดขึ้น หรือบันทึกเองใน POS\n(บอทรับเฉพาะบิลฝั่งซื้อ — ยอดขายหน้าร้านดึงจาก POS ให้เองแล้ว)')
   } catch (err) {
     console.error('[tax bot] processing error:', err)
     await sendMessage(chatId, 'อ่านรูปไม่สำเร็จ ลองถ่ายใหม่ให้ชัดขึ้น หรือบันทึกเองใน POS')

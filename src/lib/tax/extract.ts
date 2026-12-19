@@ -8,7 +8,7 @@ export const TAX_MODEL = () => process.env.TAX_ANTHROPIC_MODEL || 'claude-opus-5
 const DOCUMENT_TYPES = ['delivery_note', 'tax_invoice', 'receipt', 'quotation', 'other'] as const
 
 export interface Extraction {
-  kind: 'purchase' | 'sales_report' | 'unreadable'
+  kind: 'purchase' | 'unreadable'
   vendor: string
   /** ชื่อซัพพลายเออร์ใน POS ที่ตรงกับเอกสาร — "" = ไม่มีตัวไหนตรง */
   supplier: string
@@ -16,12 +16,6 @@ export interface Extraction {
   amount: number
   category: string
   document_types: (typeof DOCUMENT_TYPES)[number][]
-  report_year: number
-  report_month: number
-  cash_amount: number
-  transfer_amount: number
-  qr_amount: number
-  credit_amount: number
   confidence: 'high' | 'medium' | 'low'
 }
 
@@ -31,24 +25,18 @@ export interface Extraction {
 const outputSchema = (supplierNames: string[]) => ({
   type: 'object',
   properties: {
-    kind: { type: 'string', enum: ['purchase', 'sales_report', 'unreadable'] },
+    kind: { type: 'string', enum: ['purchase', 'unreadable'] },
     vendor: { type: 'string' },
     supplier: { type: 'string', enum: [...new Set(['', ...supplierNames])] },
     document_date: { type: 'string' },
     amount: { type: 'number' },
     category: { type: 'string', enum: [...EXPENSE_CATEGORIES] },
     document_types: { type: 'array', items: { type: 'string', enum: [...DOCUMENT_TYPES] } },
-    report_year: { type: 'integer' },
-    report_month: { type: 'integer' },
-    cash_amount: { type: 'number' },
-    transfer_amount: { type: 'number' },
-    qr_amount: { type: 'number' },
-    credit_amount: { type: 'number' },
     confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   },
   required: [
     'kind', 'vendor', 'supplier', 'document_date', 'amount', 'category', 'document_types',
-    'report_year', 'report_month', 'cash_amount', 'transfer_amount', 'qr_amount', 'credit_amount', 'confidence',
+    'confidence',
   ],
   additionalProperties: false,
 })
@@ -78,18 +66,13 @@ export async function extract(images: ImageInput[], supplierNames: string[] = []
     '  vendor: the SELLER\'s name as printed (not the pet shop LANDBARK itself).',
     '  supplier: the shop\'s supplier record for this purchase, chosen from the enum. Records are often in English while the document is Thai — match by meaning, not spelling.',
     '    Zuellig Pharma (ซิลลิค ฟาร์มา) and DKSH are cold-chain distributors delivering for brands: for their documents choose the BRAND named in the "แผนก / Client" or Department field (e.g. Boehringer Ingelheim, Elanco, Intervetta), not the distributor, when that brand has a record.',
-    '    Use "" when no record clearly matches. Use "" for sales reports and unreadable images.',
+    '    Use "" when no record clearly matches, and for unreadable images.',
     `  document_date: the document date as YYYY-MM-DD in the Gregorian calendar. Thai documents use Buddhist Era years: subtract 543 (2569 → 2026). If unreadable use ${today}.`,
     '  amount: the grand total payable in THB, including VAT.',
     '  category: best match from the enum.',
     '  document_types: every type this document set states on its face (a combined "ใบส่งของ/ใบกำกับภาษี/ใบเสร็จรับเงิน" form lists all three). Use "quotation" for ใบเสนอราคา.',
-    '  Set the report_* and *_amount fields to 0.',
     '',
-    'kind = "sales_report" for a screenshot of the POSPOS sales/payment report (sales broken down by payment method with a date range).',
-    '  report_year (Gregorian) and report_month (1-12) of the period; cash_amount = เงินสด, transfer_amount = โอน, qr_amount = คิวอาร์/พร้อมเพย์, credit_amount = บัตรเครดิต (0 if absent).',
-    '  Set vendor "", amount 0, document_types [], document_date to the first day of the period, category "อื่นๆ".',
-    '',
-    'kind = "unreadable" if it is neither, or too blurry to read the total. Fill the rest with empty/zero values.',
+    'kind = "unreadable" if it is not a purchase document (e.g. a sales report or chat screenshot), or too blurry to read the total. Fill the rest with empty/zero values.',
     '',
     'confidence: how sure you are about the total and the date.',
   ].join('\n')

@@ -6,6 +6,8 @@ import toast from 'react-hot-toast'
 import { saveMonthlyIncome } from './actions'
 import { formatBaht, MONTH_NAMES, PAYMENT_METHODS, type MonthlyIncome, type PaymentMethodKey } from '@/lib/tax/types'
 
+const num = (v: string) => Number(v) || 0
+
 type MonthValues = Record<PaymentMethodKey, string>
 
 export default function MonthlyIncomeForm({ year, initial }: { year: number; initial: MonthlyIncome[] }) {
@@ -36,7 +38,9 @@ export default function MonthlyIncomeForm({ year, initial }: { year: number; ini
     }
   }
 
-  const monthTotals = values.map((row) => PAYMENT_METHODS.reduce((s, pm) => s + (Number(row[pm.key]) || 0), 0))
+  const monthTotals = values.map((row, i) => PAYMENT_METHODS.reduce((s, pm) => s + num(row[pm.key]), 0) - initial[i].refund)
+  const refundTotal = initial.reduce((s, m) => s + m.refund, 0)
+  const anyPos = initial.some((m) => m.fromPos)
   const grand = monthTotals.reduce((s, v) => s + v, 0)
 
   return (
@@ -47,14 +51,22 @@ export default function MonthlyIncomeForm({ year, initial }: { year: number; ini
             <tr className="text-xs text-gray-500 border-b border-gray-100">
               <th className="text-left font-medium py-2 px-3">เดือน</th>
               {PAYMENT_METHODS.map((pm) => <th key={pm.key} className="text-right font-medium py-2 px-2">{pm.label}</th>)}
+              {anyPos && <th className="text-right font-medium py-2 px-2">คืนเงินลูกค้า</th>}
               <th className="text-right font-medium py-2 px-3">รวม</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
             {MONTH_NAMES.map((name, i) => (
               <tr key={name}>
-                <td className="py-1.5 px-3 text-gray-700">{name}</td>
-                {PAYMENT_METHODS.map((pm) => (
+                <td className="py-1.5 px-3 text-gray-700">
+                  {name}
+                  {initial[i].fromPos && <span className="ml-1.5 text-[10px] font-semibold px-1 py-0.5 rounded bg-[#F0E4D4] text-[#7A4E2D]">POS</span>}
+                </td>
+                {PAYMENT_METHODS.map((pm) => initial[i].fromPos && pm.pos ? (
+                  <td key={pm.key} className="py-1.5 px-2 text-right text-gray-700" title="ดึงจากบิลใน POS">
+                    {formatBaht(initial[i][pm.key], 2)}
+                  </td>
+                ) : (
                   <td key={pm.key} className="py-1.5 px-1">
                     <input
                       type="number" step="0.01" min="0" inputMode="decimal"
@@ -65,6 +77,9 @@ export default function MonthlyIncomeForm({ year, initial }: { year: number; ini
                     />
                   </td>
                 ))}
+                {anyPos && (
+                  <td className="py-1.5 px-2 text-right text-red-600">{initial[i].refund ? `-${formatBaht(initial[i].refund, 2)}` : ''}</td>
+                )}
                 <td className="py-1.5 px-3 text-right font-semibold text-[#7A4E2D]">{formatBaht(monthTotals[i], 2)}</td>
               </tr>
             ))}
@@ -74,9 +89,10 @@ export default function MonthlyIncomeForm({ year, initial }: { year: number; ini
               <td className="py-2 px-3 text-gray-700">รวมทั้งปี</td>
               {PAYMENT_METHODS.map((pm) => (
                 <td key={pm.key} className="py-2 px-2 text-right text-gray-700">
-                  {formatBaht(values.reduce((s, row) => s + (Number(row[pm.key]) || 0), 0), 2)}
+                  {formatBaht(values.reduce((s, row) => s + num(row[pm.key]), 0), 2)}
                 </td>
               ))}
+              {anyPos && <td className="py-2 px-2 text-right text-red-600">{refundTotal ? `-${formatBaht(refundTotal, 2)}` : ''}</td>}
               <td className="py-2 px-3 text-right font-bold text-[#7A4E2D]">{formatBaht(grand, 2)}</td>
             </tr>
           </tfoot>

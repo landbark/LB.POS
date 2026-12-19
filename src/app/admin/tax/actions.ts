@@ -5,6 +5,8 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { getAdmin } from '@/lib/require-staff'
 import {
+  monthFromPos,
+  monthlyIncomeTotal,
   NO_VENDOR,
   PAYMENT_METHODS,
   TAX_TX_COLUMNS,
@@ -211,50 +213,85 @@ export async function updateTaxSettings(input: {
   revalidateTax()
 }
 
+const POS_METHOD_KEY: Record<string, PaymentMethodKey> = {
+  cash: 'cash_amount',
+  transfer: 'transfer_amount',
+  qr: 'qr_amount',
+  card: 'credit_amount',
+}
+
+// ยอดขายรายเดือน: เดือนก่อน POS_SALES_FROM = ที่กรอกเองทั้งหมด
+// ตั้งแต่ POS_SALES_FROM = 4 ช่องแรกจาก POS (หักเงินคืนลูกค้า) + Shopee/Lazada ที่กรอกเอง
 export async function getMonthlyIncome(year: number): Promise<MonthlyIncome[]> {
   const supabase = await db()
-  const { data, error } = await supabase.from('tax_monthly_income').select('*').eq('year', year)
+  const usesPos = monthFromPos(year, 12)
+  const [{ data, error }, pos] = await Promise.all([
+    supabase.from('tax_monthly_income').select('*').eq('year', year),
+    usesPos ? supabase.rpc('tax_pos_monthly_sales', { p_year: year }) : Promise.resolve({ data: [], error: null }),
+  ])
   if (error) throw error
-  const byMonth = new Map((data as MonthlyIncome[]).map((r) => [r.month, r]))
+  if (pos.error) throw new Error(`ดึงยอดขายจาก POS ไม่ได้ (รัน supabase-migration-tax-pos-sales.sql แล้วหรือยัง?): ${pos.error.message}`)
+
+  const byMonth = new Map((data as Record<string, number>[]).map((r) => [r.month, r]))
+  const posRows = (pos.data ?? []) as { month_no: number; method: string; amount: number }[]
   return Array.from({ length: 12 }, (_, i) => {
-    const existing = byMonth.get(i + 1)
-    const row = { year, month: i + 1 } as MonthlyIncome
-    for (const m of PAYMENT_METHODS) row[m.key] = Number(existing?.[m.key] ?? 0)
+    const month = i + 1
+    const existing = byMonth.get(month)
+    const fromPos = monthFromPos(year, month)
+    const row = { year, month, fromPos, refund: 0 } as MonthlyIncome
+    for (const m of PAYMENT_METHODS) row[m.key] = fromPos && m.pos ? 0 : Number(existing?.[m.key] ?? 0)
+    if (fromPos) {
+      for (const r of posRows.filter((p) => p.month_no === month)) {
+        if (r.method === 'refund') row.refund += Number(r.amount)
+        else {
+          const key = POS_METHOD_KEY[r.method]
+          if (key) row[key] += Number(r.amount)
+        }
+      }
+    }
     return row
   })
 }
 
+// บันทึกเฉพาะช่องที่กรอกเอง — เดือนที่ดึงจาก POS เก็บแค่ Shopee/Lazada
 export async function saveMonthlyIncome(year: number, entries: (Record<PaymentMethodKey, number> & { month: number })[]) {
   const supabase = await db()
-  const { error } = await supabase.from('tax_monthly_income').upsert(
-    entries.map((e) => ({
-      year,
-      month: e.month,
-      ...Object.fromEntries(PAYMENT_METHODS.map((m) => [m.key, e[m.key]])),
-      updated_at: new Date().toISOString(),
-    })),
-    { onConflict: 'year,month' },
-  )
-  if (error) throw new Error(error.message)
+  const now = new Date().toISOString()
+  const pick = (e: Record<PaymentMethodKey, number> & { month: number }, all: boolean) => ({
+    year,
+    month: e.month,
+    ...Object.fromEntries(PAYMENT_METHODS.filter((m) => all || !m.pos).map((m) => [m.key, Number(e[m.key]) || 0])),
+    updated_at: now,
+  })
+  const manual = entries.filter((e) => !monthFromPos(year, e.month)).map((e) => pick(e, true))
+  const marketplaceOnly = entries.filter((e) => monthFromPos(year, e.month)).map((e) => pick(e, false))
+  for (const rows of [manual, marketplaceOnly]) {
+    if (rows.length === 0) continue
+    const { error } = await supabase.from('tax_monthly_income').upsert(rows, { onConflict: 'year,month' })
+    if (error) throw new Error(error.message)
+  }
   revalidateTax()
 }
 
+// เงินเดือนจากหน้าเงินเดือนของ POS — ยอดรวมก่อนหัก (gross) ของทุกคนในเดือนนั้น
 export async function getMonthlySalary(year: number): Promise<MonthlySalary[]> {
   const supabase = await db()
-  const { data, error } = await supabase.from('tax_monthly_salary').select('*').eq('year', year)
+  const { data, error } = await supabase
+    .from('payroll_months')
+    .select('period, status, payroll_items(gross)')
+    .gte('period', `${year}-01-01`)
+    .lt('period', `${year + 1}-01-01`)
   if (error) throw error
-  const byMonth = new Map((data as MonthlySalary[]).map((r) => [r.month, r]))
-  return Array.from({ length: 12 }, (_, i) => ({ year, month: i + 1, amount: Number(byMonth.get(i + 1)?.amount ?? 0) }))
-}
-
-export async function saveMonthlySalary(year: number, entries: { month: number; amount: number }[]) {
-  const supabase = await db()
-  const { error } = await supabase.from('tax_monthly_salary').upsert(
-    entries.map((e) => ({ year, month: e.month, amount: e.amount, updated_at: new Date().toISOString() })),
-    { onConflict: 'year,month' },
+  const byMonth = new Map(
+    (data as { period: string; status: 'draft' | 'paid'; payroll_items: { gross: number }[] }[]).map((p) => [
+      Number(p.period.slice(5, 7)),
+      { status: p.status, amount: p.payroll_items.reduce((s, i) => s + Number(i.gross), 0) },
+    ]),
   )
-  if (error) throw new Error(error.message)
-  revalidateTax()
+  return Array.from({ length: 12 }, (_, i) => {
+    const m = byMonth.get(i + 1)
+    return { year, month: i + 1, amount: m?.amount ?? 0, status: m?.status ?? null }
+  })
 }
 
 // ยอดรวมทั้งปีที่ใช้คำนวณภาษี: รายการที่ยืนยันแล้ว + ยอดขายรายเดือน + เงินเดือนพนักงาน
@@ -274,7 +311,7 @@ export async function getYearTotals(year: number) {
   const txExpense = rows.filter((r) => r.type === 'expense').reduce((s, r) => s + Number(r.amount), 0)
 
   const [monthly, salary] = await Promise.all([getMonthlyIncome(year), getMonthlySalary(year)])
-  const salesIncome = monthly.reduce((s, m) => s + PAYMENT_METHODS.reduce((sub, pm) => sub + Number(m[pm.key]), 0), 0)
+  const salesIncome = monthly.reduce((s, m) => s + monthlyIncomeTotal(m), 0)
   const salaryTotal = salary.reduce((s, m) => s + Number(m.amount), 0)
 
   return { income: txIncome + salesIncome, expense: txExpense + salaryTotal }

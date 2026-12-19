@@ -12,7 +12,8 @@ export default async function TaxIncomePage({ searchParams }: { searchParams: Pr
         <YearTabs base="/admin/tax/income" year={year} />
       </div>
       <p className="text-xs text-gray-500">
-        ยอดขายรวมแต่ละเดือนแยกตามช่องทาง — กรอกเอง หรือส่งรูปรายงาน POSPOS เข้าบอทให้กรอก 4 ช่องแรกให้ (Shopee กรอกเองเสมอ)
+        ตั้งแต่ พ.ย. 2569 เงินสด / โอน / คิวอาร์ / บัตร ดึงจากบิลใน POS อัตโนมัติ (หน้าร้าน + ออกบูธ + เว็บร้าน ไม่รวมบิลที่ยกเลิก
+        และหักเงินคืนลูกค้า) — Shopee / Lazada กรอกเองจากเอกสารของแพลตฟอร์ม เดือนก่อนหน้ากรอกเองทั้งหมด
         ยอดนี้ใช้เป็นรายได้ในหน้าสรุปภาษี
       </p>
       <MonthlyIncomeForm key={year} year={year} initial={monthly} />

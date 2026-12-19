@@ -39,26 +39,46 @@ export interface TaxSettings {
   updated_at: string
 }
 
-// shopee_amount กรอกเองเท่านั้น — บอทอ่านรายงาน POSPOS เขียนแค่ 4 ช่องแรกตามชื่อคอลัมน์
+// ยอดขายรายเดือน: 4 ช่องแรก (เงินที่ร้านรับเอง) ดึงจาก POS ตั้งแต่ POS_SALES_FROM
+// Shopee/Lazada กรอกเองเสมอจากเอกสารของแพลตฟอร์ม (มีค่าธรรมเนียม ยอดไม่เท่าบิลใน POS)
 export const PAYMENT_METHODS = [
-  { key: 'cash_amount', label: 'เงินสด' },
-  { key: 'transfer_amount', label: 'เงินโอน' },
-  { key: 'qr_amount', label: 'คิวอาร์/พร้อมเพย์' },
-  { key: 'credit_amount', label: 'บัตรเครดิต' },
-  { key: 'shopee_amount', label: 'Shopee' },
+  { key: 'cash_amount', label: 'เงินสด', pos: true },
+  { key: 'transfer_amount', label: 'เงินโอน', pos: true },
+  { key: 'qr_amount', label: 'คิวอาร์/พร้อมเพย์', pos: true },
+  { key: 'credit_amount', label: 'บัตรเครดิต', pos: true },
+  { key: 'shopee_amount', label: 'Shopee', pos: false },
+  { key: 'lazada_amount', label: 'Lazada', pos: false },
 ] as const
 
 export type PaymentMethodKey = (typeof PAYMENT_METHODS)[number]['key']
 
+/** เดือนแรกที่ POS มีบิลทั้งเดือน (เปิดบิลแรก 11 ต.ค. 2026 — ต.ค. ยังต้องรวมยอดระบบเก่า จึงกรอกเอง) */
+export const POS_SALES_FROM = { year: 2026, month: 11 }
+
+export function monthFromPos(year: number, month: number) {
+  return year > POS_SALES_FROM.year || (year === POS_SALES_FROM.year && month >= POS_SALES_FROM.month)
+}
+
 export type MonthlyIncome = {
   year: number
   month: number
+  /** true = 4 ช่องแรกมาจาก POS แก้ในหน้านี้ไม่ได้ */
+  fromPos: boolean
+  /** เงินคืนลูกค้า (สด/โอน) จากการคืนของใน POS — หักออกจากยอดเดือนนั้น */
+  refund: number
 } & Record<PaymentMethodKey, number>
 
+export function monthlyIncomeTotal(m: MonthlyIncome) {
+  return PAYMENT_METHODS.reduce((s, pm) => s + Number(m[pm.key]), 0) - m.refund
+}
+
+/** เงินเดือนจากหน้าเงินเดือนของ POS (ยอดรวมก่อนหัก ประกันสังคม/เบิกล่วงหน้า) */
 export interface MonthlySalary {
   year: number
   month: number
   amount: number
+  /** null = เดือนนั้นยังไม่ได้ทำเงินเดือนใน POS */
+  status: 'draft' | 'paid' | null
 }
 
 /** ชื่อที่แสดง: ซัพพลายเออร์ที่ผูกไว้ ไม่งั้นชื่อที่อ่านจากเอกสาร */
