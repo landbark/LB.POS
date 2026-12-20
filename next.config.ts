@@ -23,8 +23,9 @@ const nextConfig: NextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           // ลิงก์ออกนอกเว็บไม่ต้องติด path ไปด้วย (เลขที่บิล/id ลูกค้าอยู่ใน url)
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          // ไม่มีหน้าไหนใช้กล้อง/ไมค์/ตำแหน่ง ยกเว้นสแกนบาร์โค้ด (ขอ camera ไว้ให้โดเมนตัวเอง)
-          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=()' },
+          // กล้อง = สแกนบาร์โค้ด · ตำแหน่ง = พนักงานกดเข้างาน/เจ้าของตั้งพิกัดร้าน (lib/attendance)
+          // เปิดให้โดเมนตัวเองเท่านั้น — ใส่ geolocation=() ไว้ เบราว์เซอร์จะปฏิเสธทันทีโดยไม่ถามด้วยซ้ำ
+          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(self)' },
           // บังคับ https ทั้งโดเมนรวมซับโดเมน (Cloudflare ออกใบให้ทุกตัวอยู่แล้ว)
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
         ],

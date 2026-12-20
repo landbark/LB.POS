@@ -334,7 +334,17 @@ function ShopLocation({ shop, onSaved }: { shop: Shop | null; onSaved: () => voi
         setBusy(false)
         if (ok) toast.success(`ตั้งพิกัดร้านแล้ว (GPS คลาด ±${Math.round(pos.coords.accuracy)} ม.)`)
       },
-      () => { setBusy(false); toast.error('หาตำแหน่งไม่ได้ — อนุญาตให้ใช้ตำแหน่ง แล้วลองใหม่') },
+      (err) => {
+        setBusy(false)
+        toast.error(
+          err.code === err.PERMISSION_DENIED
+            ? 'เบราว์เซอร์ไม่อนุญาตให้ใช้ตำแหน่ง — กดรูปแม่กุญแจ/ตั้งค่าข้างช่อง URL แล้วเปิด "ตำแหน่ง" ให้เว็บนี้'
+            : err.code === err.TIMEOUT
+              ? 'หาตำแหน่งไม่ทัน — เปิด GPS ของเครื่องไว้ แล้วกดใหม่'
+              : 'หาตำแหน่งไม่ได้ — เปิด GPS ของเครื่องไว้ แล้วกดใหม่',
+          { id: 'shop-location' },
+        )
+      },
       { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 },
     )
   }
