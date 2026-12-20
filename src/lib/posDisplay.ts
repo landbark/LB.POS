@@ -33,4 +33,6 @@ export type PosDisplayMessage =
       stage: 'done'
       total: number
       customer: DisplayCustomer | null
+      /** บิลไม่ได้ผูกลูกค้า — โชว์ QR ให้สแกนรับแต้มเอง (ดู lib/pointsClaim) */
+      claim?: { url: string; points: number } | null
     }

@@ -4,6 +4,7 @@ import { getStaff } from '@/lib/require-staff'
 import { pushAppNotification } from '@/lib/appNotify'
 import { adminLink, notifyEvent } from '@/lib/notify'
 import { thaiToday } from '@/lib/thaiDate'
+import { myEmployee } from '@/lib/my-employee'
 import { lastDay, leaveYear, quotaFor, shortDate, usedByType, type LeaveRecord } from '@/lib/leave'
 
 /**
@@ -16,47 +17,16 @@ import { lastDay, leaveYear, quotaFor, shortDate, usedByType, type LeaveRecord }
 
 const bad = (message: string, status = 400) => NextResponse.json({ error: message }, { status })
 
-type Admin = ReturnType<typeof createAdminClient>
 
 const EMP_COLS = 'id, nickname, full_name, start_date'
-
-/**
- * พนักงานของบัญชีนี้ — ถ้ายังไม่ผูก แต่เจ้าของใส่อีเมลของบัญชีนี้ไว้ในฟอร์มพนักงาน ผูกให้เลย
- * (พนักงานใหม่: เจ้าของใส่อีเมล → พนักงานสร้างบัญชี/ล็อกอิน Google → เปิดหน้านี้ครั้งแรกก็ผูกเอง)
- */
-async function myEmployee(admin: Admin, profileId: string) {
-  const { data, error } = await admin
-    .from('employees')
-    .select(EMP_COLS)
-    .eq('profile_id', profileId)
-    // ลาออก/เลิกจ้างแล้วยังเข้าได้จนถึงวันสุดท้ายที่ทำงาน
-    .or(`active.eq.true,end_date.gte.${thaiToday()}`)
-    .maybeSingle()
-  if (error || data) return { emp: data, error }
-
-  const { data: profile } = await admin.from('profiles').select('email, role').eq('id', profileId).maybeSingle()
-  let email = profile?.email as string | null | undefined
-  if (!email) email = (await admin.auth.admin.getUserById(profileId)).data.user?.email
-  // บัญชีเจ้าของไม่ผูกกับพนักงาน
-  if (!email || profile?.role === 'admin') return { emp: null, error: null }
-
-  const { data: linked } = await admin
-    .from('employees')
-    .update({ profile_id: profileId })
-    .eq('login_email', email.trim().toLowerCase())
-    .is('profile_id', null)
-    .eq('active', true)
-    .select(EMP_COLS)
-    .maybeSingle()
-  return { emp: linked, error: null }
-}
+type Emp = { id: string; nickname: string | null; full_name: string; start_date: string | null }
 
 export async function GET() {
   const staff = await getStaff()
   if (!staff) return bad('ไม่มีสิทธิ์', 401)
   const admin = createAdminClient()
 
-  const { emp, error } = await myEmployee(admin, staff.userId)
+  const { emp, error } = await myEmployee<Emp>(admin, staff.userId, EMP_COLS)
   if (error) return bad('ยังไม่ได้เปิดระบบนี้', 503)
   if (!emp) return NextResponse.json({ linked: false, accountName: staff.name })
 
@@ -144,7 +114,7 @@ export async function POST(req: NextRequest) {
   }
 
   const admin = createAdminClient()
-  const { emp } = await myEmployee(admin, staff.userId)
+  const { emp } = await myEmployee<Emp>(admin, staff.userId, EMP_COLS)
   if (!emp) return bad('บัญชีนี้ยังไม่ได้ผูกกับพนักงาน — ให้เจ้าของร้านผูกให้ก่อน', 403)
   const { data: type } = await admin
     .from('leave_types')
@@ -212,7 +182,7 @@ export async function DELETE(req: NextRequest) {
   const staff = await getStaff()
   if (!staff) return bad('ไม่มีสิทธิ์', 401)
   const admin = createAdminClient()
-  const { emp } = await myEmployee(admin, staff.userId)
+  const { emp } = await myEmployee<Emp>(admin, staff.userId, EMP_COLS)
   if (!emp) return bad('บัญชีนี้ยังไม่ได้ผูกกับพนักงาน', 403)
   const { data, error } = await admin
     .from('leave_records')

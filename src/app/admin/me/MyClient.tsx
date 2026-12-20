@@ -7,6 +7,7 @@ import { confirmDialog } from '@/lib/confirm'
 import { thaiToday } from '@/lib/thaiDate'
 import { shortDate } from '@/lib/leave'
 import { baht, payout, periodLabel } from '@/lib/payroll'
+import AttendanceCard from './AttendanceCard'
 
 interface Payslip {
   period: string
@@ -149,6 +150,8 @@ export default function MyClient() {
   return (
     <div className="space-y-5">
       <p className="text-sm text-gray-600">สวัสดี <b className="text-gray-900">{data.name}</b></p>
+
+      <AttendanceCard />
 
       {/* สิทธิ์วันลา */}
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4">

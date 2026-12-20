@@ -33,6 +33,8 @@ const DISPLAY_BG = 'radial-gradient(ellipse at 50% -10%, #4A311F 0%, #2A1B12 55%
 const TEXT_LIGHT = '#F5E9DA'
 const TEXT_MUTED = '#C9A883'
 
+const CLAIM_HOLD_MS = 2 * 60_000
+
 const PAYMENT_TH: Record<string, string> = {
   cash: 'เงินสด',
   transfer: 'โอนเงิน / สแกน QR',
@@ -79,9 +81,27 @@ export default function PosDisplayClient({ storeName, logoUrl, paymentQrUrl }: P
 
   useEffect(() => {
     const channel = new BroadcastChannel(POS_DISPLAY_CHANNEL)
-    channel.onmessage = (e: MessageEvent<PosDisplayMessage>) => setMsg(e.data)
+    channel.onmessage = (e: MessageEvent<PosDisplayMessage>) => {
+      const next = e.data
+      setMsg((prev) => {
+        // พนักงานกด "เสร็จสิ้น" แล้วตะกร้าว่าง — ถ้ามี QR รับแต้มค้างอยู่ ให้ลูกค้าสแกนต่อได้
+        // จนกว่าจะเริ่มสแกนของบิลถัดไป (หรือครบเวลาด้านล่าง)
+        if (prev?.stage === 'done' && prev.claim && next.stage === 'cart' && next.items.length === 0 && !next.customer) {
+          return prev
+        }
+        return next
+      })
+    }
     return () => channel.close()
   }, [])
+
+  // QR รับแต้มค้างไว้ไม่เกิน 2 นาที — ไม่ให้ลูกค้าคนถัดไปเดินมาเจอ QR ของบิลคนก่อน
+  const claimShown = msg?.stage === 'done' && !!msg.claim
+  useEffect(() => {
+    if (!claimShown) return
+    const t = setTimeout(() => setMsg(null), CLAIM_HOLD_MS)
+    return () => clearTimeout(t)
+  }, [claimShown, msg])
 
   useEffect(() => {
     function onChange() {
@@ -258,7 +278,26 @@ export default function PosDisplayClient({ storeName, logoUrl, paymentQrUrl }: P
           </div>
         )}
 
-        {msg?.stage === 'done' && (
+        {msg?.stage === 'done' && msg.claim && (
+          <div className="w-full h-full flex items-center justify-center" style={{ gap: 'clamp(1rem, 4vw, 4rem)' }}>
+            <div className="text-center min-w-0" style={{ width: 'clamp(16rem, 40vw, 36rem)' }}>
+              <CheckCircle2 className="mx-auto text-green-500" style={{ width: 'clamp(3rem, 11vh, 6.5rem)', height: 'clamp(3rem, 11vh, 6.5rem)', marginBottom: 'clamp(0.5rem, 2vh, 1rem)' }} />
+              <p className="font-bold" style={{ color: TEXT_LIGHT, fontSize: 'clamp(1.5rem, 5vh, 3rem)' }}>ชำระเงินสำเร็จ ขอบคุณค่ะ</p>
+              <p className="font-bold whitespace-nowrap" style={{ color: TEXT_LIGHT, fontSize: bigMoneyFont(msg.total, 9, 38, 34), marginTop: 'clamp(0.25rem, 1.5vh, 1rem)' }}>฿{money(msg.total)}</p>
+            </div>
+            <div className="bg-white rounded-2xl shadow-sm flex flex-col items-center shrink-0" style={{ padding: 'clamp(0.75rem, 2.5vh, 1.5rem)' }}>
+              <p className="font-bold" style={{ color: '#7A4E2D', fontSize: 'clamp(1.2rem, 4vh, 2.4rem)' }}>
+                สแกนรับ <span className="text-green-600">{msg.claim.points.toLocaleString('th-TH')}</span> แต้ม
+              </p>
+              <QRCodeSVG value={msg.claim.url} size={512} style={{ width: 'min(44vh, 32vw)', height: 'min(44vh, 32vw)', marginTop: 'clamp(0.5rem, 1.5vh, 1rem)' }} />
+              <p className="text-gray-500 text-center" style={{ fontSize: 'clamp(0.85rem, 2.3vh, 1.3rem)', marginTop: 'clamp(0.5rem, 1.5vh, 1rem)' }}>
+                เข้าสู่ระบบด้วย LINE แต้มเข้าบัญชีสมาชิกทันที
+              </p>
+            </div>
+          </div>
+        )}
+
+        {msg?.stage === 'done' && !msg.claim && (
           <div className="text-center" style={{ maxWidth: 'min(90vw, 44rem)' }}>
             <CheckCircle2 className="mx-auto text-green-500" style={{ width: 'clamp(4rem, 14vh, 8rem)', height: 'clamp(4rem, 14vh, 8rem)', marginBottom: 'clamp(0.5rem, 2vh, 1.25rem)' }} />
             <p className="font-bold" style={{ color: TEXT_LIGHT, fontSize: 'clamp(1.8rem, 6vh, 3.5rem)' }}>ชำระเงินสำเร็จ ขอบคุณค่ะ</p>

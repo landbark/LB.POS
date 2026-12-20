@@ -76,7 +76,7 @@ const navItems = [
   { href: '/admin/tax', label: 'ภาษี / ใบเสร็จซื้อ', icon: Receipt, adminOnly: true },
   { href: '/admin/notifications', label: 'แจ้งเตือน Telegram', icon: Bell, adminOnly: false },
   { href: '/admin/settings', label: 'ตั้งค่า', icon: Settings, adminOnly: true },
-  { href: '/admin/me', label: 'ลา / เงินเดือนของฉัน', icon: CalendarOff, adminOnly: false, vetHidden: true },
+  { href: '/admin/me', label: 'เข้างาน / ลา / เงินเดือน', icon: CalendarOff, adminOnly: false, vetHidden: true },
   { href: '/admin/help', label: 'คู่มือพนักงาน', icon: BookOpen, adminOnly: false },
 ]
 

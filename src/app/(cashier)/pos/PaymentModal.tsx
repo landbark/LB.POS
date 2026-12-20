@@ -7,6 +7,7 @@ import toast from 'react-hot-toast'
 import type { CartItem, Customer, PointsConfig, PaymentMethod, SalesChannel, RoundingMode } from '@/lib/types'
 import { roundTotal } from '@/lib/rounding'
 import { applyPoints, earnedPointsFor, noPointsSubtotal } from '@/lib/points'
+import { claimUrl } from '@/lib/pointsClaim'
 import { deductStock } from '@/lib/deductStock'
 import { baseQty } from '@/lib/productUnits'
 import { SALES_CHANNELS, isPlatformChannel } from '@/lib/salesChannel'
@@ -491,10 +492,16 @@ export default function PaymentModal({
 
     setLoading(false)
     setCompletedTxId(tx.id)
+    // ไม่ได้ใส่ชื่อลูกค้า → ให้ลูกค้าสแกนรับแต้มเองที่จอสอง พนักงานไม่ต้องถามเบอร์
+    // (บิลย้อนหลังลูกค้าไม่ได้ยืนอยู่หน้าจอแล้ว ไม่ต้องโชว์)
+    const claim = !customer && channel === 'store' && !soldAtISO && earnedPoints > 0
+      ? { url: claimUrl(tx.id), points: earnedPoints }
+      : null
     displayChannelRef.current?.postMessage({
       stage: 'done',
       total: finalTotal,
       customer: displayCustomer,
+      claim,
     } satisfies PosDisplayMessage)
   }
 

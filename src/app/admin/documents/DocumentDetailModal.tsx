@@ -116,6 +116,8 @@ const ICON = { receipt: Receipt, purchase: ShoppingBag, stock: PackageMinus }
 
 export default function DocumentDetailModal({ target, onClose }: { target: DetailTarget; onClose: () => void }) {
   const [receipt, setReceipt] = useState<ReceiptDetail | null>(null)
+  /** ลูกค้าสแกน QR รับแต้มเองเมื่อไหร่ — ดึงแยกเพราะคอลัมน์มาทีหลัง (ยังไม่รัน migration ก็ไม่พัง) */
+  const [claimedAt, setClaimedAt] = useState<string | null>(null)
   const [purchase, setPurchase] = useState<PurchaseDetail | null>(null)
   const [error, setError] = useState('')
   const loading = target.kind === 'receipt' ? !receipt : target.kind === 'purchase' ? !purchase : false
@@ -152,6 +154,12 @@ export default function DocumentDetailModal({ target, onClose }: { target: Detai
         if (!alive) return
         if (error) setError(error.message)
         else setReceipt(data as unknown as ReceiptDetail)
+        const { data: claim } = await supabase
+          .from('transactions')
+          .select('points_claimed_at')
+          .eq('id', target.id)
+          .maybeSingle()
+        if (alive) setClaimedAt((claim as { points_claimed_at?: string | null } | null)?.points_claimed_at ?? null)
       } else if (target.kind === 'purchase') {
         const { data, error } = await supabase
           .from('purchases')
@@ -205,7 +213,7 @@ export default function DocumentDetailModal({ target, onClose }: { target: Detai
           {error && <p className="text-sm text-red-600">โหลดรายละเอียดไม่สำเร็จ · {error}</p>}
           {loading && !error && <p className="text-sm text-gray-400">กำลังโหลด...</p>}
 
-          {target.kind === 'receipt' && receipt && <ReceiptBody tx={receipt} />}
+          {target.kind === 'receipt' && receipt && <ReceiptBody tx={receipt} claimedAt={claimedAt} />}
           {target.kind === 'purchase' && purchase && <PurchaseBody po={purchase} />}
           {target.kind === 'stock' && <StockBody doc={target.stock} />}
         </div>
@@ -214,7 +222,7 @@ export default function DocumentDetailModal({ target, onClose }: { target: Detai
   )
 }
 
-function ReceiptBody({ tx }: { tx: ReceiptDetail }) {
+function ReceiptBody({ tx, claimedAt }: { tx: ReceiptDetail; claimedAt: string | null }) {
   const hasItemDiscount = tx.transaction_items.some((it) => it.discount > 0)
   const splits = tx.transaction_payments ?? []
 
@@ -354,6 +362,12 @@ function ReceiptBody({ tx }: { tx: ReceiptDetail }) {
               </>
             )}
             {tx.points_earned > 0 && <Row label="ได้แต้ม" value={`${tx.points_earned} แต้ม`} />}
+            {claimedAt && (
+              <Row
+                label="รับแต้ม"
+                value={`ลูกค้าสแกน QR เอง ${new Date(claimedAt).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}
+              />
+            )}
           </div>
         </div>
       </div>

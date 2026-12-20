@@ -1,4 +1,6 @@
+import { QRCodeSVG } from 'qrcode.react'
 import type { StoreSettings } from '@/lib/types'
+import { CLAIM_WINDOW_DAYS, claimBlock, claimUrl } from '@/lib/pointsClaim'
 import { CHANNEL_LABEL, channelGroup, platformPaymentLabel } from '@/lib/salesChannel'
 import { paymentLines } from '@/lib/payments'
 import { PAYMENT_LABELS, money, type ReceiptTx } from './receipt-shared'
@@ -136,6 +138,16 @@ export default function ReceiptSlip({ tx, store }: { tx: ReceiptTx; store: Store
           </div>
         )}
       </div>
+
+      {/* ไม่ได้ใส่ชื่อลูกค้าตอนขาย — ให้สแกนรับแต้มเองภายหลัง (ดู lib/pointsClaim) */}
+      {claimBlock(tx) === null && (
+        <div className="flex flex-col items-center mt-2">
+          <div className="border-t border-dashed border-black w-full mb-2" />
+          <p className="font-bold">สแกนรับ {tx.points_earned} แต้ม</p>
+          <QRCodeSVG value={claimUrl(tx.id)} size={512} style={{ width: '30mm', height: '30mm', margin: '1.5mm 0' }} />
+          <p style={{ fontSize: '0.85em' }}>เข้าสู่ระบบด้วย LINE ภายใน {CLAIM_WINDOW_DAYS} วัน</p>
+        </div>
+      )}
 
       <div className="border-t border-dashed border-black my-2" />
       <p className="text-center" style={{ fontSize: '0.9em' }}>ขอบคุณที่ใช้บริการค่ะ</p>

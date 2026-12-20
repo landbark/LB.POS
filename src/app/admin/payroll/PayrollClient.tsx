@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
-import { ChevronLeft, ChevronRight, Plus, Wallet, Users, HandCoins, CalendarOff } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, Wallet, Users, HandCoins, CalendarOff, Clock } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { thaiToday } from '@/lib/thaiDate'
 import {
@@ -15,10 +15,11 @@ import EmployeesTab, { type StaffProfile } from './EmployeesTab'
 import type { Separation } from '@/lib/separation'
 import AdvancesTab from './AdvancesTab'
 import LeaveTab from './LeaveTab'
+import AttendanceTab from './AttendanceTab'
 import { leaveNote, type LeaveRecord, type LeaveRequest, type LeaveType } from '@/lib/leave'
 
 type Item = PayrollItem & { updated_at: string }
-type Tab = 'payroll' | 'leave' | 'advances' | 'employees'
+type Tab = 'payroll' | 'attendance' | 'leave' | 'advances' | 'employees'
 
 /** เดือนถัดจาก period ('YYYY-MM-01') */
 function nextPeriod(period: string) {
@@ -155,6 +156,7 @@ export default function PayrollClient({
     <div>
       <div className="flex flex-wrap gap-1 mb-5 bg-white border border-gray-100 rounded-xl p-1 w-fit shadow-sm">
         {tabBtn('payroll', 'เงินเดือน', Wallet)}
+        {tabBtn('attendance', 'เวลาเข้างาน', Clock)}
         {tabBtn('leave', 'วันลา', CalendarOff, leaveRequests.length)}
         {tabBtn('advances', 'เบิกล่วงหน้า', HandCoins)}
         {tabBtn('employees', 'พนักงาน', Users)}
@@ -163,6 +165,8 @@ export default function PayrollClient({
       {tab === 'employees' && (
         <EmployeesTab employees={employees} profiles={profiles} separations={separations} leaveTypes={leaveTypes} leaveRecords={leaveRecords} />
       )}
+
+      {tab === 'attendance' && <AttendanceTab employees={employees} leaveRecords={leaveRecords} />}
 
       {tab === 'leave' && (
         leaveReady ? (
