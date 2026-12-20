@@ -12,6 +12,7 @@ import {
 import { serviceLength, shortDate, type LeaveRecord, type LeaveType } from '@/lib/leave'
 import { KIND_LABEL, type Separation } from '@/lib/separation'
 import SeparationPanel from './SeparationPanel'
+import EmployeeFiles from './EmployeeFiles'
 import { thaiToday } from '@/lib/thaiDate'
 
 // ช่องอัตราเว้นว่าง = คิดตาม พ.ร.บ.คุ้มครองแรงงานอัตโนมัติ (ดู src/lib/payroll.ts)
@@ -258,6 +259,13 @@ export default function EmployeesTab({
         </L>
         <L label="หมายเหตุ" className="sm:col-span-2 lg:col-span-4">
           <input className={inputClass} value={form.note} onChange={(e) => set('note', e.target.value)} />
+        </L>
+        <L label="ไฟล์แนบ (สำเนาบัตรประชาชน / สัญญา ฯลฯ)" className="sm:col-span-2 lg:col-span-4">
+          {editing && editing !== 'new' ? (
+            <EmployeeFiles employeeId={editing} />
+          ) : (
+            <p className="text-xs text-gray-400 py-2">กดบันทึกพนักงานก่อน แล้วกดแก้ไขอีกครั้งเพื่อแนบไฟล์</p>
+          )}
         </L>
       </div>
       <div className="flex gap-2 mt-3">
