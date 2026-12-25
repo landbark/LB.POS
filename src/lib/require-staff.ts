@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { isAcuVet } from '@/lib/roles'
 
 /**
  * ตรวจว่าผู้เรียกเป็นพนักงานที่ "ได้รับอนุมัติแล้ว" จริง ๆ
@@ -24,6 +25,9 @@ export async function getStaff(): Promise<StaffContext | null> {
 
   // active = false คือรออนุมัติ หรือถูกเอาออกจากทีมแล้ว
   if (!profile || profile.active === false) return null
+
+  // หมอฝังเข็มตามบ้านเป็นคนนอก ไม่ใช่พนักงาน — ใช้ getAcuUser() ใน lib/acu/server แทน
+  if (isAcuVet(profile.role as string)) return null
 
   return {
     userId: user.id,

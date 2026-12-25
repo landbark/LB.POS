@@ -2,13 +2,14 @@
 export const DEFAULT_REMINDER_FOOTER =
   'ถ้าต้องการเลื่อนนัดหรือสอบถามเพิ่มเติม ติดต่อคลินิกได้เลยค่ะ\nLINE: @landbark · โทร. 098-329-5945'
 
-export type Role = 'admin' | 'cashier' | 'vet' | 'vet_plus'
+export type Role = 'admin' | 'cashier' | 'vet' | 'vet_plus' | 'acu_vet'
 
 export const ROLE_LABELS: Record<Role, string> = {
   admin: 'เจ้าของร้าน',
   cashier: 'พนักงานขาย',
   vet: 'สัตวแพทย์',
   vet_plus: 'สัตวแพทย์พิเศษ',
+  acu_vet: 'หมอฝังเข็มตามบ้าน',
 }
 
 export interface Profile {
@@ -1126,6 +1127,7 @@ export type AppNotificationKind =
   | 'member_link'
   | 'stock_count_edit'
   | 'leave_request'
+  | 'home_acu'
 
 export interface AppNotification {
   id: string

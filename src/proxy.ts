@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { homePath } from '@/lib/home-path'
-import { isVet, isVetPlusPath } from '@/lib/roles'
+import { isAcuVet, isAcuVetPath, isVet, isVetPlusPath } from '@/lib/roles'
 import { isCustomerHost, isStaffHost, isStaffPath, primaryStaffHost } from '@/lib/staff-host'
 
 export async function proxy(request: NextRequest) {
@@ -58,7 +58,9 @@ export async function proxy(request: NextRequest) {
   }
 
   // เว็บสาธารณะ (ข่าว/ร้านค้าออนไลน์/บัญชีลูกค้า) — ลูกค้าใช้เซสชันของตัวเอง ไม่ใช่ login พนักงาน
-  const publicSitePaths = ['/news', '/shop', '/cart', '/checkout', '/orders', '/account', '/api/shop']
+  const publicSitePaths = ['/news', '/shop', '/cart', '/checkout', '/orders', '/account', '/api/shop',
+    // ลิงก์นัดฝังเข็มตามบ้านที่ส่งให้ลูกค้าทาง LINE — ตัวลิงก์สุ่มยาว เป็นกุญแจในตัว
+    '/acu', '/api/acu/public']
 
   // หน้าลูกค้า (ผ่าน LINE LIFF เช็คแต้มเอง) ไม่ต้อง login พนักงาน
   const isPublicPath = pathname === '/' || pathname === '/login' || pathname.startsWith('/auth')
@@ -108,6 +110,13 @@ export async function proxy(request: NextRequest) {
     }
 
     const role = profile?.role as string | undefined
+
+    // หมอฝังเข็มตามบ้าน: คนนอก — ระบุเฉพาะที่เข้าได้ ที่เหลือปิดหมด (หน้าใหม่ในอนาคตจึงปิดไว้ก่อนเอง)
+    if (isAcuVet(role) && !isPublicPath && pathname !== '/no-access' && !isAcuVetPath(pathname)) {
+      return pathname.startsWith('/api/')
+        ? NextResponse.json({ error: 'forbidden' }, { status: 403 })
+        : NextResponse.redirect(new URL(homePath(role), request.url))
+    }
 
     // สัตวแพทย์พิเศษ: หมอที่เปิดสิทธิ์ดูรายงาน / เอกสาร / สรุปรายวัน เพิ่มให้
     const vetPlusAllowed = role === 'vet_plus' && isVetPlusPath(pathname)

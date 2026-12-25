@@ -9,6 +9,8 @@ export default async function VisitsPage() {
     supabase
       .from('visits')
       .select('*, pets(id, name, species, breed, hn, caution, allergies, chronic_conditions), customers(id, name, phone, hn), vet:profiles!visits_vet_id_fkey(name), visit_diagnoses(diagnoses(*))')
+      // งานฝังเข็มตามบ้านอยู่เมนูของตัวเอง — เงินเข้าหมอ ไม่ผ่านคิวเก็บเงินของร้าน
+      .eq('kind', 'clinic')
       .order('visit_date', { ascending: false })
       .limit(200),
     // รายชื่อตั้งต้นของช่องเลือกสัตว์เท่านั้น — พิมพ์ค้นเมื่อไหร่ค่อยยิงไปค้นที่ server

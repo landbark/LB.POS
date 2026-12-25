@@ -1,4 +1,4 @@
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAll } from '@/lib/supabase/fetch-all'
@@ -25,6 +25,12 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
     .single()
 
   if (!visit) notFound()
+
+  // ใบของงานฝังเข็มตามบ้าน (กดมาจากประวัติสัตว์) — เปิดในหน้าของมันเอง หน้านี้มีปุ่มส่งเก็บเงินเข้าร้าน
+  if (visit.kind === 'home_acu') {
+    const { data: acuCase } = await createAdminClient().from('acu_cases').select('id').eq('visit_id', id).maybeSingle()
+    if (acuCase) redirect(`/admin/acu/cases/${acuCase.id}/treat`)
+  }
 
   const [products, { data: history }, { data: vaccinations }, { data: vaccines }, { data: diagnosisCatalog }, { data: profile }, { data: notifySettings }, { data: attachmentRows }, { data: docs }] = await Promise.all([
     // ไล่ดึงทีละหน้า — supabase ตัดที่ 1000 แถว ยาหลายตัวเรียงตามชื่อแล้วตกขอบหายไปจากช่องสั่งจ่าย

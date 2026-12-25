@@ -38,8 +38,10 @@ import {
   Banknote,
   CalendarOff,
   Receipt,
+  MapPinHouse,
+  UserCog,
 } from 'lucide-react'
-import { isVet } from '@/lib/roles'
+import { isAcuVet, isVet } from '@/lib/roles'
 import NotificationBell from '@/components/NotificationBell'
 
 /** ถามจำนวนออเดอร์ค้างซ้ำทุกกี่มิลลิวินาที (เฉพาะตอนแท็บถูกมองอยู่) */
@@ -47,11 +49,12 @@ const POLL_MS = 300_000
 
 // vetHidden = หน้าที่หมอเข้าไม่ได้ (proxy.ts กันไว้แล้ว ตรงนี้แค่ไม่ให้เห็นเมนู)
 // vetPlus   = หน้าที่ "สัตวแพทย์พิเศษ" เห็นได้ ทั้งที่ปิดไว้สำหรับหมอทั่วไป/แอดมินเท่านั้น
-const navItems = [
+const navItems: { href: string; label: string; icon: typeof Package; adminOnly?: boolean; vetHidden?: boolean; vetPlus?: boolean; cashierHidden?: boolean }[] = [
   { href: '/admin/dashboard', label: 'ภาพรวม', icon: LayoutDashboard, cashierHidden: true },
   { href: '/pos', label: 'หน้าขาย', icon: ShoppingCart, adminOnly: false, vetHidden: true },
   { href: '/admin/orders', label: 'ออเดอร์ออนไลน์', icon: ShoppingBag, adminOnly: false, vetHidden: true },
   { href: '/admin/visits', label: 'ตรวจรักษา', icon: Stethoscope, adminOnly: false },
+  { href: '/admin/acu', label: 'ฝังเข็มตามบ้าน', icon: MapPinHouse, adminOnly: false },
   { href: '/admin/appointments', label: 'นัดหมาย', icon: CalendarClock, adminOnly: false },
   { href: '/admin/vaccines', label: 'วัคซีน', icon: Syringe, adminOnly: false },
   { href: '/admin/diagnoses', label: 'ชื่อโรค', icon: HeartPulse, adminOnly: false, vetHidden: false },
@@ -80,6 +83,16 @@ const navItems = [
   { href: '/admin/help', label: 'คู่มือพนักงาน', icon: BookOpen, adminOnly: false },
 ]
 
+// เมนูของหมอฝังเข็มตามบ้าน — คนนอก เห็นแค่งานของตัวเอง ไม่เห็นอะไรของร้านเลย
+const acuVetItems: typeof navItems = [
+  { href: '/admin/acu', label: 'สรุปรวม', icon: LayoutDashboard },
+  { href: '/admin/acu/cases', label: 'งานนัด / รักษา', icon: CalendarClock },
+  { href: '/admin/acu/pos', label: 'หน้าขาย', icon: ShoppingCart },
+  { href: '/admin/acu/owners', label: 'เจ้าของ', icon: Users },
+  { href: '/admin/acu/pets', label: 'สัตว์เลี้ยง', icon: PawPrint },
+  { href: '/admin/acu/me', label: 'ราคา / บัญชีรับเงิน', icon: UserCog },
+]
+
 export default function AdminNav({ userName, role, userId }: { userName: string; role: string; userId: string }) {
   const pathname = usePathname()
   const router = useRouter()
@@ -89,7 +102,7 @@ export default function AdminNav({ userName, role, userId }: { userName: string;
   const [orderCounts, setOrderCounts] = useState({ todo: 0, waiting: 0 })
 
   useEffect(() => {
-    if (isVet(role)) return
+    if (isVet(role) || isAcuVet(role)) return
     let cancelled = false
 
     async function loadCounts() {
@@ -169,7 +182,7 @@ export default function AdminNav({ userName, role, userId }: { userName: string;
         <span className="font-bold truncate" style={{ color: '#F0E8DC' }}>LANDBARK</span>
         <div className="ml-auto flex items-center gap-1 shrink-0">
           <span className="text-xs truncate max-w-[9rem]" style={{ color: '#D4A87A' }}>{userName}</span>
-          <NotificationBell userId={userId} iconColor="#D4A87A" />
+          {!isAcuVet(role) && <NotificationBell userId={userId} iconColor="#D4A87A" />}
         </div>
       </div>
 
@@ -190,7 +203,7 @@ export default function AdminNav({ userName, role, userId }: { userName: string;
         </div>
         {/* กระดิ่งในลิ้นชักเมนูโชว์เฉพาะจอ md ขึ้นไป — จอเล็กมีตัวเดียวกันอยู่บนแถบด้านบนแล้ว */}
         <div className="hidden md:block -mr-1">
-          <NotificationBell userId={userId} iconColor="#D4A87A" />
+          {!isAcuVet(role) && <NotificationBell userId={userId} iconColor="#D4A87A" />}
         </div>
         <button
           onClick={() => setOpen(false)}
@@ -205,12 +218,13 @@ export default function AdminNav({ userName, role, userId }: { userName: string;
       {/* min-h-0 + overflow-y-auto: เมนูเยอะกว่าความสูงจอเมื่อไหร่ ให้ตัวเมนูเลื่อนเอง
           ไม่ใช่ดันปุ่มออกจากระบบตกขอบล่างไป */}
       <nav className="flex-1 min-h-0 overflow-y-auto py-4 space-y-0.5 px-2">
-        {navItems
+        {(isAcuVet(role) ? acuVetItems : navItems)
           .filter((item) => role === 'admin' || !item.adminOnly || (role === 'vet_plus' && item.vetPlus))
           .filter((item) => !isVet(role) || !item.vetHidden || (role === 'vet_plus' && item.vetPlus))
           .filter((item) => role !== 'cashier' || !item.cashierHidden)
           .map(({ href, label, icon: Icon }) => {
-          const active = (pathname.startsWith(href) && href !== '/pos') || pathname === href
+          // '/admin/acu' ของหมอฝังเข็มเป็นหน้าแม่ของทุกเมนู ต้องตรงเป๊ะถึงจะติดสี
+          const active = (pathname.startsWith(href) && href !== '/pos' && !(isAcuVet(role) && href === '/admin/acu')) || pathname === href
           return (
             <Link
               key={href}

@@ -14,13 +14,15 @@ interface Props {
   /** แคตตาล็อกทั้งหมดจาก DB */
   catalog: Diagnosis[]
   disabled?: boolean
+  /** คนที่เขียนตารางโรคตรงจากเบราว์เซอร์ไม่ได้ (หมอฝังเข็มตามบ้าน) ส่งตัวเพิ่มผ่าน server มาแทน */
+  onAddNew?: (name: string) => Promise<Diagnosis | null>
 }
 
 const inputClass = 'w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500'
 
 // เลือกชื่อโรคจากแคตตาล็อก (ติดได้หลายโรคต่อหนึ่งครั้งตรวจ) + เพิ่มโรคใหม่ตรงนี้เลยถ้ายังไม่มีในรายการ
 // ชื่อโรคจัดการรวม/แก้ชื่อได้ที่ /admin/diagnoses — ตรงนี้เพิ่มได้อย่างเดียว กันเผลอลบของคนอื่นในห้องตรวจ
-export default function DiagnosisSelect({ value, onChange, catalog, disabled = false }: Props) {
+export default function DiagnosisSelect({ value, onChange, catalog, disabled = false, onAddNew }: Props) {
   const [list, setList] = useState(catalog)
   const [query, setQuery] = useState('')
   const [saving, setSaving] = useState(false)
@@ -43,6 +45,14 @@ export default function DiagnosisSelect({ value, onChange, catalog, disabled = f
     if (exact) { add(exact); return }
 
     setSaving(true)
+    if (onAddNew) {
+      const created = await onAddNew(name)
+      setSaving(false)
+      if (!created) { toast.error('เพิ่มชื่อโรคไม่สำเร็จ'); return }
+      setList((prev) => (prev.some((d) => d.id === created.id) ? prev : [...prev, created]))
+      add(created)
+      return
+    }
     const supabase = createClient()
     const { data, error } = await supabase
       .from('diagnoses')

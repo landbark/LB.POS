@@ -2,18 +2,40 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getStaff } from '@/lib/require-staff'
 import { canExamine } from '@/lib/roles'
+import { getAcuUser } from '@/lib/acu/server'
 
 const BUCKET = 'visit-attachments'
 const MAX_SIZE = 3 * 1024 * 1024 // 3MB — รูปถูกย่อ/บีบฝั่งเบราว์เซอร์แล้ว ปกติไม่ถึง 500KB
 const SIGNED_TTL = 60 * 60 * 2   // URL ชั่วคราว 2 ชม. พอสำหรับหน้าที่เปิดค้างไว้
 
+/**
+ * พนักงานทำได้ทุกใบ — หมอฝังเข็มตามบ้าน (คนนอก) ทำได้เฉพาะใบของงานตัวเอง
+ * คืน null = ไม่ให้ผ่าน
+ */
+async function authorize(visitId: unknown) {
+  const staff = await getStaff()
+  if (staff) return staff
+  const acu = await getAcuUser()
+  if (!acu?.isVet || typeof visitId !== 'string') return null
+  const { data } = await createAdminClient()
+    .from('acu_cases').select('id').eq('visit_id', visitId).eq('vet_id', acu.userId).maybeSingle()
+  return data ? { userId: acu.userId, role: acu.role, name: acu.name } : null
+}
+
+/** ใบตรวจที่รูปนี้แนบอยู่ */
+async function visitOf(attachmentId: unknown): Promise<string | null> {
+  if (typeof attachmentId !== 'string' || !attachmentId) return null
+  const { data } = await createAdminClient().from('visit_attachments').select('visit_id').eq('id', attachmentId).maybeSingle()
+  return data?.visit_id ?? null
+}
+
 // แนบรูปในเวชระเบียน — พนักงานทุก role แนบได้ (แคชเชียร์ด้วย) และแนบย้อนหลังได้
 // ผ่าน service role เพราะบัคเก็ตเป็นแบบส่วนตัว ไม่ได้เปิด storage policy ฝั่ง client
 export async function POST(request: NextRequest) {
-  const staff = await getStaff()
+  const formData = await request.formData()
+  const staff = await authorize(formData.get('visit_id'))
   if (!staff) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
-  const formData = await request.formData()
   const file = formData.get('file')
   const visitId = formData.get('visit_id')
   const caption = formData.get('caption')
@@ -82,10 +104,10 @@ export async function POST(request: NextRequest) {
 
 // ลบรูป — คนที่แนบเอง หรือหมอ/แอดมิน (กันแคชเชียร์ลบรูปของหมอ)
 export async function DELETE(request: NextRequest) {
-  const staff = await getStaff()
+  const { id } = await request.json()
+  const staff = await authorize(await visitOf(id))
   if (!staff) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
-  const { id } = await request.json()
   if (typeof id !== 'string' || !id) {
     return NextResponse.json({ error: 'invalid id' }, { status: 400 })
   }
@@ -111,10 +133,10 @@ export async function DELETE(request: NextRequest) {
 
 // แก้คำอธิบายรูป
 export async function PATCH(request: NextRequest) {
-  const staff = await getStaff()
+  const { id, caption } = await request.json()
+  const staff = await authorize(await visitOf(id))
   if (!staff) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
 
-  const { id, caption } = await request.json()
   if (typeof id !== 'string' || !id) {
     return NextResponse.json({ error: 'invalid id' }, { status: 400 })
   }

@@ -59,6 +59,7 @@ export async function fetchClinicQueue(
     .from('visits')
     .select(PENDING_VISIT_SELECT)
     .eq('status', 'pending_payment')
+    .eq('kind', 'clinic')
     .order('visit_date')
 
   const rows = (data ?? []) as PendingVisitRow[]

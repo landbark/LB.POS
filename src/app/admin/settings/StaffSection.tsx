@@ -130,6 +130,7 @@ export default function StaffSection({ staff, migrated }: Props) {
               <option value="cashier">พนักงานขาย</option>
               <option value="vet">สัตวแพทย์</option>
               <option value="vet_plus">สัตวแพทย์พิเศษ</option>
+              <option value="acu_vet">หมอฝังเข็มตามบ้าน</option>
               <option value="admin">เจ้าของร้าน</option>
             </select>
           </div>
@@ -201,6 +202,7 @@ export default function StaffSection({ staff, migrated }: Props) {
                     <option value="cashier">พนักงานขาย</option>
                     <option value="vet">สัตวแพทย์</option>
                     <option value="vet_plus">สัตวแพทย์พิเศษ</option>
+                    <option value="acu_vet">หมอฝังเข็มตามบ้าน</option>
                     <option value="admin">เจ้าของร้าน</option>
                   </select>
                 </td>

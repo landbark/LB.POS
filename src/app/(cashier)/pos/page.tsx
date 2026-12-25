@@ -42,6 +42,7 @@ export default async function POSPage() {
       .from('visits')
       .select(PENDING_VISIT_SELECT)
       .eq('status', 'pending_payment')
+      .eq('kind', 'clinic')
       .order('visit_date'),
     // รอบออกบูธที่เปิดอยู่ (มีได้ทีละรอบ) — มีรอบเปิดถึงจะกดโหมดบูธในหน้าขายได้
     supabase
