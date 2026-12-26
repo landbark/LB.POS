@@ -112,12 +112,12 @@ export interface AcuPoint {
   note?: string
 }
 
-export const TECHS: { value: PointTech; label: string }[] = [
-  { value: 'DN', label: 'เข็มแห้ง (Dry needle)' },
-  { value: 'EA', label: 'กระตุ้นไฟฟ้า (Electro)' },
-  { value: 'AQ', label: 'ฉีดเข้าจุด (Aqua)' },
-  { value: 'MX', label: 'รมยา (Moxa)' },
-  { value: 'LS', label: 'เลเซอร์ (Laser)' },
+export const TECHS: { value: PointTech; label: string; short: string }[] = [
+  { value: 'DN', label: 'เข็มแห้ง (Dry needle)', short: 'เข็มแห้ง' },
+  { value: 'EA', label: 'กระตุ้นไฟฟ้า (Electro)', short: 'ไฟฟ้า' },
+  { value: 'AQ', label: 'ฉีดเข้าจุด (Aqua)', short: 'ฉีด' },
+  { value: 'MX', label: 'รมยา (Moxa)', short: 'รมยา' },
+  { value: 'LS', label: 'เลเซอร์ (Laser)', short: 'เลเซอร์' },
 ]
 
 export const SIDES: { value: 'L' | 'R' | 'B' | ''; label: string }[] = [

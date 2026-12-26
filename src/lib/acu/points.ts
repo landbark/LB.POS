@@ -32,3 +32,20 @@ export function searchPoints(text: string, limit = 8): AcuPointRef[] {
 
 /** จุดบนเส้นกลางลำตัว ไม่มีซ้าย/ขวา */
 export const isMidline = (code: string) => /^(GV|CV)-/.test(code) || code === 'BAI-HUI' || code === 'WEI-JIAN'
+
+export interface AcuMeridian { code: string; label: string; points: AcuPointRef[] }
+
+/** จุดที่ไม่ได้อยู่บนเส้น (รหัสไม่มีเบอร์) รวมไว้กลุ่มเดียว */
+export const EXTRA = 'EX'
+
+/** จัดกลุ่มตามเส้นลมปราณ เรียงตามลำดับการไหลของชี่ ให้จิ้มเลือกเส้นก่อนแล้วค่อยเลือกเบอร์ */
+export const ACU_MERIDIANS: AcuMeridian[] = [
+  ['LU', 'ปอด'], ['LI', 'ลำไส้ใหญ่'], ['ST', 'กระเพาะ'], ['SP', 'ม้าม'], ['HT', 'หัวใจ'], ['SI', 'ลำไส้เล็ก'],
+  ['BL', 'กระเพาะปัสสาวะ'], ['KID', 'ไต'], ['PC', 'เยื่อหุ้มหัวใจ'], ['TH', 'ซานเจียว'], ['GB', 'ถุงน้ำดี'], ['LIV', 'ตับ'],
+  ['GV', 'กลางหลัง'], ['CV', 'กลางท้อง'], [EXTRA, 'จุดพิเศษ'],
+].map(([code, label]) => ({ code, label, points: ACU_POINTS.filter((p) => meridianOf(p.code) === code) }))
+
+/** "BL-23" → "BL", "BAI-HUI" → "EX" */
+export function meridianOf(code: string): string {
+  return /^([A-Z]+)-\d+$/.exec(code)?.[1] ?? EXTRA
+}
