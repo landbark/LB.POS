@@ -40,7 +40,7 @@ export default async function AcuPublicPage({ params }: { params: Promise<{ toke
     <main className="min-h-screen px-4 py-6" style={{ background: '#F0E8DC' }}>
       <div className="max-w-md mx-auto space-y-4">
         <header className="text-center" style={{ color: '#4A4338' }}>
-          <p className="text-sm">LANDBARK · ฝังเข็มตามบ้าน</p>
+          <p className="text-sm">LANDBARK EXPRESS · ฝังเข็มตามบ้าน</p>
           <h1 className="text-2xl font-bold mt-1">{HEAD[status]}</h1>
         </header>
 

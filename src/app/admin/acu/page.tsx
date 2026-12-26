@@ -75,7 +75,7 @@ export default async function AcuSummaryPage() {
   return (
     <div className="max-w-5xl space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-2xl font-bold text-gray-900 mr-auto">JINGJO EXPRESS</h1>
+        <h1 className="text-2xl font-bold text-gray-900 mr-auto">LANDBARK EXPRESS</h1>
         <Link href="/admin/acu/cases" className="border border-gray-300 text-gray-600 text-sm px-3 py-2 rounded-lg hover:bg-gray-50">รายการงาน</Link>
         <Link href="/admin/acu/vets" className="border border-gray-300 text-gray-600 text-sm px-3 py-2 rounded-lg hover:bg-gray-50">
           หมอฝังเข็ม{waitingDocs > 0 && <span className="ml-1.5 bg-red-600 text-white text-xs px-1.5 rounded-full">{waitingDocs}</span>}
