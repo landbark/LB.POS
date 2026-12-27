@@ -1,8 +1,8 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { Search, X, Receipt, ScanLine, QrCode } from 'lucide-react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { Search, X, Receipt, ScanLine, QrCode, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react'
 import toast from 'react-hot-toast'
 import ProductRow from './ProductRow'
 import ProductCard from './ProductCard'
@@ -14,9 +14,50 @@ import { hasBoothPrice } from '@/lib/booth'
 import { buildHaystacks } from '@/lib/productSearch'
 import { findByBarcode } from '@/lib/productUnits'
 import type { Product } from '@/lib/types'
+import { SORT_COLUMNS, resolveSort, sortProducts, type SortDir, type SortKey } from './sorting'
 
 // แสดงทีละชุด — ร้านมีสินค้าสองพันกว่าตัว วาดทั้งตารางทีเดียวหน้าหนืด
 const PAGE = 50
+
+const ALIGN = {
+  left: { cell: 'text-left', button: '' },
+  // ลูกศรอยู่ซ้ายของชื่อคอลัมน์ ตัวหนังสือจะได้ชิดขวาตรงกับตัวเลขข้างล่าง
+  right: { cell: 'text-right', button: 'flex-row-reverse' },
+  center: { cell: 'text-center', button: '' },
+} as const
+
+/** หัวคอลัมน์ที่กดเรียงได้ — กดซ้ำสลับทิศ */
+function SortHeader({
+  column, sortKey, sortDir, onSort, align = 'left',
+}: {
+  column: SortKey
+  sortKey: SortKey
+  sortDir: SortDir
+  onSort: (column: SortKey, dir: SortDir) => void
+  align?: keyof typeof ALIGN
+}) {
+  const { label, defaultDir, dirs } = SORT_COLUMNS[column]
+  const active = sortKey === column
+  const nextDir: SortDir = active ? (sortDir === 'asc' ? 'desc' : 'asc') : defaultDir
+  const Icon = active ? (sortDir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
+
+  return (
+    <th
+      aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
+      className={`${ALIGN[align].cell} text-xs font-medium text-gray-500 uppercase px-4 py-3`}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(column, nextDir)}
+        title={`เรียงตาม${label} ${dirs[nextDir]}`}
+        className={`group inline-flex items-center gap-1 whitespace-nowrap uppercase ${ALIGN[align].button} ${active ? 'text-gray-900' : 'hover:text-gray-700'}`}
+      >
+        {label}
+        <Icon size={12} className={active ? 'text-blue-600' : 'opacity-40 group-hover:opacity-80'} />
+      </button>
+    </th>
+  )
+}
 
 /**
  * ตารางสินค้า + ช่องค้นหา
@@ -28,6 +69,8 @@ export type ProductKind = '' | 'service' | 'goods'
 
 export default function ProductsTable({ products, initialKind = '' }: { products: Product[]; initialKind?: ProductKind }) {
   const router = useRouter()
+  const params = useSearchParams()
+  const { key: sortKey, dir: sortDir } = resolveSort(params.get('sort'), params.get('dir'))
   // ติ๊กหลายตัวแล้วตั้งค่าทีเดียว — ร้านมีสินค้าสองพันตัว เข้าไปแก้ทีละตัวไม่ไหว
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
@@ -78,6 +121,19 @@ export default function ProductsTable({ products, initialKind = '' }: { products
       return terms.every((t) => haystack.includes(t))
     })
   }, [products, haystacks, query, hideStopped, vatFilter, boothFilter, kindFilter])
+
+  const sorted = useMemo(() => sortProducts(found, sortKey, sortDir), [found, sortKey, sortDir])
+
+  function sortBy(column: SortKey, dir: SortDir) {
+    // แก้ URL ตรงๆ ไม่ผ่าน router — ของอยู่ในเครื่องครบแล้ว ไม่ต้องโหลดสินค้าทั้งร้านใหม่แค่เพื่อเรียง
+    const next = new URLSearchParams(window.location.search)
+    next.set('sort', column)
+    next.set('dir', dir)
+    window.history.replaceState(null, '', `?${next}`)
+    setShown(PAGE)
+    // ตัวที่งดจำหน่ายถูกซ่อนอยู่ตั้งแต่ต้น ถ้าไม่ปลดให้ กดเรียงคอลัมน์นี้แล้วจะไม่มีอะไรขยับ
+    if (column === 'stopped') setHideStopped(false)
+  }
 
   function search(value: string) {
     setQuery(value)
@@ -243,7 +299,7 @@ export default function ProductsTable({ products, initialKind = '' }: { products
     router.refresh()
   }
 
-  const visible = found.slice(0, shown)
+  const visible = sorted.slice(0, shown)
   const count = (n: number) => n.toLocaleString('th-TH')
   const allVisiblePicked = visible.length > 0 && visible.every((p) => picked.has(p.id))
   const emptyText = products.length === 0
@@ -440,6 +496,31 @@ export default function ProductsTable({ products, initialKind = '' }: { products
 
       {/* จอเล็กใช้การ์ด — ตารางสิบคอลัมน์บีบจนชื่อสินค้าแตกเป็นคำละบรรทัด อ่านบนมือถือไม่ได้ */}
       <div className="md:hidden">
+        {/* การ์ดไม่มีหัวคอลัมน์ให้กด — เลือกจากตรงนี้แทน */}
+        <div className="mb-3 flex gap-2">
+          <select
+            value={sortKey}
+            onChange={(e) => {
+              const column = e.target.value as SortKey
+              sortBy(column, SORT_COLUMNS[column].defaultDir)
+            }}
+            aria-label="เรียงตาม"
+            className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+          >
+            {(Object.keys(SORT_COLUMNS) as SortKey[]).map((column) => (
+              <option key={column} value={column}>เรียงตาม: {SORT_COLUMNS[column].label}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => sortBy(sortKey, sortDir === 'asc' ? 'desc' : 'asc')}
+            title="สลับทิศการเรียง"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700"
+          >
+            {sortDir === 'asc' ? <ArrowUp size={14} /> : <ArrowDown size={14} />}
+            {SORT_COLUMNS[sortKey].dirs[sortDir]}
+          </button>
+        </div>
         {visible.length > 0 && (
           <label className="mb-2 flex items-center gap-2 px-1 text-xs text-gray-500">
             <input
@@ -481,14 +562,14 @@ export default function ProductsTable({ products, initialKind = '' }: { products
                   className="w-4 h-4 accent-blue-600"
                 />
               </th>
-              <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-3">สินค้า</th>
-              <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-3">SKU</th>
-              <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-3">บาร์โค้ด</th>
-              <th className="text-left text-xs font-medium text-gray-500 uppercase px-4 py-3">หมวด</th>
-              <th className="text-right text-xs font-medium text-gray-500 uppercase px-4 py-3">ราคา</th>
-              <th className="text-right text-xs font-medium text-gray-500 uppercase px-4 py-3">คงเหลือ</th>
-              <th className="text-center text-xs font-medium text-gray-500 uppercase px-4 py-3">งดจำหน่าย</th>
-              <th className="text-center text-xs font-medium text-gray-500 uppercase px-4 py-3">ขายออนไลน์</th>
+              <SortHeader column="name" sortKey={sortKey} sortDir={sortDir} onSort={sortBy} />
+              <SortHeader column="sku" sortKey={sortKey} sortDir={sortDir} onSort={sortBy} />
+              <SortHeader column="barcode" sortKey={sortKey} sortDir={sortDir} onSort={sortBy} />
+              <SortHeader column="category" sortKey={sortKey} sortDir={sortDir} onSort={sortBy} />
+              <SortHeader column="price" align="right" sortKey={sortKey} sortDir={sortDir} onSort={sortBy} />
+              <SortHeader column="stock" align="right" sortKey={sortKey} sortDir={sortDir} onSort={sortBy} />
+              <SortHeader column="stopped" align="center" sortKey={sortKey} sortDir={sortDir} onSort={sortBy} />
+              <SortHeader column="online" align="center" sortKey={sortKey} sortDir={sortDir} onSort={sortBy} />
               <th className="px-4 py-3"></th>
             </tr>
           </thead>
