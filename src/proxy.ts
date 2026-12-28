@@ -127,6 +127,11 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL(homePath(role), request.url))
     }
 
+    // LANDBARK EXPRESS: เจ้าของร้านกับหมอฝังเข็มจัดการกันเอง พนักงานคนอื่นไม่เกี่ยว (getAcuUser() กันซ้ำอีกชั้น)
+    if ((pathname === '/admin/acu' || pathname.startsWith('/admin/acu/')) && role !== 'admin' && !isAcuVet(role)) {
+      return NextResponse.redirect(new URL(homePath(role), request.url))
+    }
+
     // Dashboard (ภาพรวม): admin + หมอ เข้าได้ (เป็นหน้าแรกของทั้งคู่) — แคชเชียร์ให้ไปหน้าขาย
     if (pathname.startsWith('/admin/dashboard') && role !== 'admin' && !isVet(role)) {
       return NextResponse.redirect(new URL(homePath(role), request.url))

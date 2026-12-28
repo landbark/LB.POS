@@ -23,13 +23,14 @@ export interface AcuUser {
   isAdmin: boolean
 }
 
-/** คนที่ใช้เมนูนี้ได้ = พนักงานทุกคน + หมอฝังเข็ม ที่บัญชียังเปิดใช้งาน */
+/** คนที่ใช้เมนูนี้ได้ = เจ้าของร้าน (admin) + หมอฝังเข็ม ที่บัญชียังเปิดใช้งาน — พนักงานอื่นไม่เห็นเลย */
 export async function getAcuUser(): Promise<AcuUser | null> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
   const { data: p } = await supabase.from('profiles').select('role, name, active').eq('id', user.id).maybeSingle()
   if (!p || p.active !== true) return null
+  if (p.role !== 'admin' && !isAcuVet(p.role)) return null
   return { userId: user.id, name: p.name, role: p.role, isVet: isAcuVet(p.role), isAdmin: p.role === 'admin' }
 }
 

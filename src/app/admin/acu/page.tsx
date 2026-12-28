@@ -1,4 +1,3 @@
-import { redirect } from 'next/navigation'
 import Link from '@/components/ProgressLink'
 import { getOwnVet, getTotals, listCases, listPayouts, listVets, requireAcuUser } from '@/lib/acu/server'
 import { baht, isReady } from '@/lib/acu/types'
@@ -20,8 +19,6 @@ function Stat({ label, value, sub, strong }: { label: string; value: string; sub
 
 export default async function AcuSummaryPage() {
   const user = await requireAcuUser()
-  // ยอดเงินของหมอดูได้เฉพาะเจ้าของร้านกับหมอเจ้าตัว — พนักงานอื่นไปหน้ารายการงานเลย
-  if (!user.isVet && !user.isAdmin) redirect('/admin/acu/cases')
   const month = thaiToday().slice(0, 7)
 
   if (user.isVet) {
