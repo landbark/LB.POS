@@ -537,16 +537,18 @@ export function MultiPicker({
                   {on && <Check size={13} />}
                 </span>
                 <span className="flex-1 min-w-0">
-                  <span className="block text-sm text-gray-900 truncate">
+                  {/* ห้ามตัดชื่อ — รสกับขนาดอยู่ท้ายชื่อ ตัดแล้วแยกไม่ออกว่าตัวไหน */}
+                  <span className="block text-sm text-gray-900 break-words">
                     {p.name}
                     {supplierId && p.supplier_id === supplierId && <span className="text-yellow-500 ml-1">★</span>}
                     {added && <span className="text-xs text-gray-400 ml-1">(อยู่ในใบแล้ว)</span>}
                   </span>
-                  <span className="block text-xs text-gray-400 font-mono truncate">
+                  <span className="block text-xs text-gray-400 font-mono break-words">
                     {[p.sku, p.barcode].filter(Boolean).join(' · ') || '—'}
                   </span>
+                  <span className="block sm:hidden"><StockBadge product={p} /></span>
                 </span>
-                <StockBadge product={p} />
+                <span className="hidden sm:block shrink-0"><StockBadge product={p} /></span>
               </button>
             )
           })}
