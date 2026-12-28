@@ -28,6 +28,11 @@ export function canExamine(role?: string | null): boolean {
   return role === 'admin' || isVet(role)
 }
 
+/** LANDBARK EXPRESS — เจ้าของร้าน หมอของร้าน และหมอฝังเข็ม จัดการกันเอง แคชเชียร์ไม่เกี่ยว */
+export function canUseExpress(role?: string | null): boolean {
+  return canExamine(role) || isAcuVet(role)
+}
+
 /** หน้าที่เปิดให้เฉพาะสัตวแพทย์พิเศษ (นอกเหนือจากสิทธิ์หมอทั่วไป) */
 export function isVetPlusPath(pathname: string): boolean {
   return VET_PLUS_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'))

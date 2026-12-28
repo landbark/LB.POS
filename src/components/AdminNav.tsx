@@ -54,7 +54,7 @@ const navItems: { href: string; label: string; icon: typeof Package; adminOnly?:
   { href: '/pos', label: 'หน้าขาย', icon: ShoppingCart, adminOnly: false, vetHidden: true },
   { href: '/admin/orders', label: 'ออเดอร์ออนไลน์', icon: ShoppingBag, adminOnly: false, vetHidden: true },
   { href: '/admin/visits', label: 'ตรวจรักษา', icon: Stethoscope, adminOnly: false },
-  { href: '/admin/acu', label: 'LANDBARK EXPRESS', icon: MapPinHouse, adminOnly: true },
+  { href: '/admin/acu', label: 'LANDBARK EXPRESS', icon: MapPinHouse, adminOnly: false, cashierHidden: true },
   { href: '/admin/appointments', label: 'นัดหมาย', icon: CalendarClock, adminOnly: false },
   { href: '/admin/vaccines', label: 'วัคซีน', icon: Syringe, adminOnly: false },
   { href: '/admin/diagnoses', label: 'ชื่อโรค', icon: HeartPulse, adminOnly: false, vetHidden: false },

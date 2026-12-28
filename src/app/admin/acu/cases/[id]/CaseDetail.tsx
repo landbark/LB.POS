@@ -12,8 +12,8 @@ import { amountDue, baht, CASE_STATUS, fmtDateTime, toLocalInput, type AcuCase }
 import { cancelCase, confirmDeposit, rejectSlip, reopenCase, respondCase, startTreatment, updateCase } from '../../actions'
 import { Badge, cardClass, greenBtn, inputClass, labelClass, plainBtn, primaryBtn, useAction } from '../../ui'
 
-export default function CaseDetail({ c, isVet, isAdmin, showShare, slipUrl, link }: {
-  c: AcuCase; isVet: boolean; isAdmin: boolean; showShare: boolean; slipUrl: string | null; link: string
+export default function CaseDetail({ c, isVet, isAdmin, slipUrl, link }: {
+  c: AcuCase; isVet: boolean; isAdmin: boolean; slipUrl: string | null; link: string
 }) {
   const { busy, run } = useAction()
   const [editing, setEditing] = useState(false)
@@ -80,7 +80,7 @@ export default function CaseDetail({ c, isVet, isAdmin, showShare, slipUrl, link
           <Money k="รวม" v={c.total} bold />
           {Number(c.deposit_amount) > 0 && <Money k={received ? 'หักมัดจำ (รับแล้ว)' : 'มัดจำ (ยังไม่ได้รับ)'} v={c.deposit_amount} minus={received} />}
           <Money k={c.status === 'done' ? `เก็บวันงาน (${c.final_method === 'cash' ? 'เงินสด' : 'โอน'})` : 'คงเหลือเก็บวันงาน'} v={c.final_amount ?? amountDue(Number(c.total), Number(c.deposit_amount), received || c.status !== 'done')} bold />
-          {showShare && <Money k={`ส่วนแบ่งร้าน ${Number(c.share_pct)}% ของค่ารักษา`} v={c.share_amount} dim />}
+          <Money k={`ส่วนแบ่งร้าน ${Number(c.share_pct)}% ของค่ารักษา`} v={c.share_amount} dim />
         </dl>
         {c.deposit_slip_path && slipUrl && (
           <a href={slipUrl} target="_blank" rel="noreferrer" className="block mt-3">

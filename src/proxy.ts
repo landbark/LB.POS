@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { homePath } from '@/lib/home-path'
-import { isAcuVet, isAcuVetPath, isVet, isVetPlusPath } from '@/lib/roles'
+import { canUseExpress, isAcuVet, isAcuVetPath, isVet, isVetPlusPath } from '@/lib/roles'
 import { isCustomerHost, isStaffHost, isStaffPath, primaryStaffHost } from '@/lib/staff-host'
 
 export async function proxy(request: NextRequest) {
@@ -127,8 +127,8 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL(homePath(role), request.url))
     }
 
-    // LANDBARK EXPRESS: เจ้าของร้านกับหมอฝังเข็มจัดการกันเอง พนักงานคนอื่นไม่เกี่ยว (getAcuUser() กันซ้ำอีกชั้น)
-    if ((pathname === '/admin/acu' || pathname.startsWith('/admin/acu/')) && role !== 'admin' && !isAcuVet(role)) {
+    // LANDBARK EXPRESS: เจ้าของร้านกับหมอจัดการกันเอง แคชเชียร์ไม่ต้องเห็นหรือเก็บเงินให้ (getAcuUser() กันซ้ำอีกชั้น)
+    if ((pathname === '/admin/acu' || pathname.startsWith('/admin/acu/')) && !canUseExpress(role)) {
       return NextResponse.redirect(new URL(homePath(role), request.url))
     }
 

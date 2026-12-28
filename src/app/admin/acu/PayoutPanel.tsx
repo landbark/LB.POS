@@ -64,7 +64,8 @@ export default function PayoutPanel({ payouts, left, names }: { payouts: AcuPayo
   )
 }
 
-export function PayoutReview({ payouts, names }: { payouts: AcuPayout[]; names: Record<string, string> }) {
+/** canReview = เจ้าของร้านเท่านั้นที่กดยืนยันได้ หมอของร้านดูได้อย่างเดียว */
+export function PayoutReview({ payouts, names, canReview }: { payouts: AcuPayout[]; names: Record<string, string>; canReview: boolean }) {
   const { busy, run } = useAction()
   if (payouts.length === 0) return null
   return (
@@ -78,14 +79,14 @@ export function PayoutReview({ payouts, names }: { payouts: AcuPayout[]; names: 
               <p className="text-xs text-gray-500">{fmtDateTime(p.created_at)}{p.note && ` · ${p.note}`}</p>
             </div>
             {p.slip_url && <a href={p.slip_url} target="_blank" rel="noreferrer" className={plainBtn}>ดูสลิป</a>}
-            <button disabled={busy} className={greenBtn} onClick={async () => {
+            {canReview && <><button disabled={busy} className={greenBtn} onClick={async () => {
               if ((await confirmDialog({ message: `เช็คบัญชีร้านแล้วว่าเงินเข้า ${baht(p.amount)}?\nยอดค้างของหมอจะถูกหักทันที`, tone: 'primary', confirmLabel: 'เงินเข้าแล้ว' })).confirmed)
                 run(() => reviewPayout(p.id, true), { success: 'หักยอดสะสมแล้ว' })
             }}><Check size={15} /> เงินเข้าแล้ว</button>
             <button disabled={busy} className={plainBtn} onClick={async () => {
               const r = await confirmDialog({ message: 'ไม่พบเงินเข้า?', reasonLabel: 'บอกหมอว่าเพราะอะไร', reasonRequired: true, confirmLabel: 'ไม่ผ่าน' })
               if (r.confirmed) run(() => reviewPayout(p.id, false, r.value))
-            }}><X size={15} /> ไม่ผ่าน</button>
+            }}><X size={15} /> ไม่ผ่าน</button></>}
           </li>
         ))}
       </ul>

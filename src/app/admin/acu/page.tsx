@@ -74,9 +74,9 @@ export default async function AcuSummaryPage() {
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-2xl font-bold text-gray-900 mr-auto">LANDBARK EXPRESS</h1>
         <Link href="/admin/acu/cases" className="border border-gray-300 text-gray-600 text-sm px-3 py-2 rounded-lg hover:bg-gray-50">รายการงาน</Link>
-        <Link href="/admin/acu/vets" className="border border-gray-300 text-gray-600 text-sm px-3 py-2 rounded-lg hover:bg-gray-50">
+        {user.isAdmin && <Link href="/admin/acu/vets" className="border border-gray-300 text-gray-600 text-sm px-3 py-2 rounded-lg hover:bg-gray-50">
           หมอฝังเข็ม{waitingDocs > 0 && <span className="ml-1.5 bg-red-600 text-white text-xs px-1.5 rounded-full">{waitingDocs}</span>}
-        </Link>
+        </Link>}
         <Link href="/admin/acu/cases/new" className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg">+ เปิดงานใหม่</Link>
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -85,7 +85,7 @@ export default async function AcuSummaryPage() {
         <Stat label="โอนเข้าร้านแล้วทั้งหมด" value={baht(sum.confirmed)} sub={`จากส่วนแบ่ง ${baht(sum.share)}`} />
         <Stat label="หมอค้างโอน" value={baht(sum.owed)} strong={sum.owed > 0} />
       </div>
-      <PayoutReview payouts={pending} names={Object.fromEntries(names)} />
+      <PayoutReview payouts={pending} names={Object.fromEntries(names)} canReview={user.isAdmin} />
       <div className={`${card} overflow-x-auto`}>
         <h2 className="text-sm font-semibold text-gray-900 mb-2">แยกตามหมอ</h2>
         <table className="w-full text-sm">

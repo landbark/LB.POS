@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { isAcuVet } from '@/lib/roles'
+import { canUseExpress, isAcuVet } from '@/lib/roles'
 import { primaryCustomerHost } from '@/lib/staff-host'
 import type { AcuCase, AcuPayout, AcuVet } from './types'
 
@@ -23,14 +23,14 @@ export interface AcuUser {
   isAdmin: boolean
 }
 
-/** คนที่ใช้เมนูนี้ได้ = เจ้าของร้าน (admin) + หมอฝังเข็ม ที่บัญชียังเปิดใช้งาน — พนักงานอื่นไม่เห็นเลย */
+/** คนที่ใช้เมนูนี้ได้ = เจ้าของร้าน + หมอของร้าน + หมอฝังเข็ม ที่บัญชียังเปิดใช้งาน — แคชเชียร์ไม่เห็นเลย */
 export async function getAcuUser(): Promise<AcuUser | null> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null
   const { data: p } = await supabase.from('profiles').select('role, name, active').eq('id', user.id).maybeSingle()
   if (!p || p.active !== true) return null
-  if (p.role !== 'admin' && !isAcuVet(p.role)) return null
+  if (!canUseExpress(p.role)) return null
   return { userId: user.id, name: p.name, role: p.role, isVet: isAcuVet(p.role), isAdmin: p.role === 'admin' }
 }
 
