@@ -8,7 +8,7 @@ import { shiftMonth, thaiMonthLabel, thaiToday } from '@/lib/thaiDate'
 import { shortDate, type LeaveRecord } from '@/lib/leave'
 import { DAY_SHORT_TH, baht, weekday, type Employee } from '@/lib/payroll'
 import {
-  ATTENDANCE_COLS, CLOSURE_COLS, DEFAULT_RADIUS_M, LATE_GRACE_MIN, SHIFTS, bkkTime, firstUseDates, summarizeMonth,
+  ATTENDANCE_COLS, CLOSURE_COLS, DEFAULT_RADIUS_M, LATE_GRACE_MIN, SHIFTS, attendanceRange, bkkTime, firstUseDates, summarizeMonth,
   type AttendanceRecord, type DayRow, type Shift, type StoreClosure,
 } from '@/lib/attendance'
 
@@ -27,7 +27,11 @@ const inputClass =
 /** วันที่ + 'HH:MM' เวลาไทย → ISO */
 const toIso = (date: string, time: string) => new Date(`${date}T${time}:00+07:00`).toISOString()
 
-export default function AttendanceTab({ employees, leaveRecords }: { employees: Emp[]; leaveRecords: LeaveRecord[] }) {
+export default function AttendanceTab({ employees, leaveRecords, boothTrips }: {
+  employees: Emp[]
+  leaveRecords: LeaveRecord[]
+  boothTrips: { trip_date: string }[]
+}) {
   const today = thaiToday()
   const [month, setMonth] = useState(today.slice(0, 7))
   const [records, setRecords] = useState<AttendanceRecord[]>([])
@@ -47,9 +51,9 @@ export default function AttendanceTab({ employees, leaveRecords }: { employees: 
   const load = useCallback(async () => {
     const supabase = createClient()
     const ids = team.map((e) => e.id)
-    const next = shiftMonth(month, 1)
+    const range = attendanceRange(month)
     const [{ data, error }, { data: store }, first, closed] = await Promise.all([
-      supabase.from('attendance').select(ATTENDANCE_COLS).gte('work_date', `${month}-01`).lt('work_date', `${next}-01`),
+      supabase.from('attendance').select(ATTENDANCE_COLS).gte('work_date', range.start).lte('work_date', range.end),
       supabase.from('store_settings').select('id, shop_lat, shop_lng, attendance_radius_m').limit(1).maybeSingle(),
       firstUseDates(supabase as never, ids),
       supabase.from('store_closures').select(CLOSURE_COLS).order('start_date'),
@@ -69,8 +73,12 @@ export default function AttendanceTab({ employees, leaveRecords }: { employees: 
   }, [load])
 
   const summary = useMemo(
-    () => summarizeMonth(month, team, records, leaveRecords, today, firstUse, Array.isArray(closures) ? closures : []),
-    [month, team, records, leaveRecords, today, firstUse, closures],
+    () => summarizeMonth(month, team, records, {
+      leaves: leaveRecords,
+      closures: Array.isArray(closures) ? closures : [],
+      boothDates: boothTrips.map((t) => t.trip_date),
+    }, today, firstUse),
+    [month, team, records, leaveRecords, today, firstUse, closures, boothTrips],
   )
 
   if (!migrated || ready === false) {
@@ -176,12 +184,15 @@ export default function AttendanceTab({ employees, leaveRecords }: { employees: 
 
 function offLabel(day: DayRow) {
   if (day.offReason === 'closed') return `ร้านปิด${day.closedReason ? ` · ${day.closedReason}` : ''}`
+  if (day.swapWith) return `หยุด · สลับกับ ${dayLabel(day.swapWith)}`
   return day.offReason === 'leave' ? 'ลา' : 'วันหยุด'
 }
 
+const dayLabel = (date: string) => `${DAY_SHORT_TH[weekday(date)]} ${shortDate(date)}`
+
 function DayLine({ day, onEdit }: { day: DayRow; onEdit: () => void }) {
   const { rec } = day
-  const label = `${DAY_SHORT_TH[weekday(day.date)]} ${shortDate(day.date)}`
+  const label = dayLabel(day.date)
   let body: React.ReactNode
   if (day.status === 'off') body = <span className="text-gray-400">{offLabel(day)}</span>
   else if (day.status === 'excused') body = <span className="text-gray-500">ไม่นับ{rec?.note ? ` · ${rec.note}` : ''}</span>
@@ -192,6 +203,10 @@ function DayLine({ day, onEdit }: { day: DayRow; onEdit: () => void }) {
       <span className="text-gray-700">
         {SHIFTS[rec.shift].label} · {bkkTime(rec.clock_in_at)}–{rec.clock_out_at ? bkkTime(rec.clock_out_at) : '?'}
         {day.late > 0 && <span className="ml-1.5 text-red-600 font-medium">สาย {day.late} นาที</span>}
+        {day.swapWith && <span className="ml-1.5 text-gray-400">สลับจาก {dayLabel(day.swapWith)}</span>}
+        {rec.shift === 'booth' && rec.clock_in_distance != null && (
+          <span className="ml-1.5 text-gray-400">กดห่างร้าน {(rec.clock_in_distance / 1000).toFixed(1)} กม.</span>
+        )}
         {rec.excused && <span className="ml-1.5 text-green-700">ตรวจแล้ว</span>}
         {rec.edited_at && <span className="ml-1.5 text-gray-400">(แก้โดยเจ้าของ)</span>}
         {rec.note && <span className="ml-1.5 text-gray-400">· {rec.note}</span>}

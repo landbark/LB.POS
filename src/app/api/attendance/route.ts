@@ -4,8 +4,8 @@ import { getStaff } from '@/lib/require-staff'
 import { myEmployee } from '@/lib/my-employee'
 import { thaiToday } from '@/lib/thaiDate'
 import {
-  ATTENDANCE_COLS, CLOSURE_COLS, DEFAULT_RADIUS_M, SHIFTS, closureOn, distanceM, firstUseDates, guessShift, othersOff, summarizeMonth,
-  type ApprovedLeave, type AttendanceEmployee, type AttendanceRecord, type Shift, type StoreClosure,
+  ATTENDANCE_COLS, CLOSURE_COLS, DEFAULT_RADIUS_M, SHIFTS, attendanceRange, closureOn, distanceM, firstUseDates, guessShift, summarizeMonth,
+  type ApprovedLeave, type AttendanceEmployee, type AttendanceRecord, type Shift, type StoreClosure, type WorkCalendar,
 } from '@/lib/attendance'
 
 /**
@@ -20,11 +20,12 @@ const bad = (message: string, status = 400, extra: Record<string, unknown> = {})
 
 type Admin = ReturnType<typeof createAdminClient>
 
-const EMP_COLS = 'id, nickname, full_name, days_off, start_date, end_date, active, track_attendance'
+const EMP_COLS = 'id, nickname, full_name, days_off, start_date, end_date, active, track_attendance, booth_staff'
 type Emp = AttendanceEmployee & { track_attendance: boolean }
 
 async function context(admin: Admin, today: string) {
-  const [{ data: team }, { data: leaves }, { data: store }] = await Promise.all([
+  const range = attendanceRange(today.slice(0, 7))
+  const [{ data: team }, { data: leaves }, { data: store }, { data: closures }, { data: booths }] = await Promise.all([
     admin.from('employees').select(EMP_COLS).eq('track_attendance', true),
     admin
       .from('leave_records')
@@ -33,10 +34,18 @@ async function context(admin: Admin, today: string) {
       // ใบลาหลายวันเริ่มก่อนหน้านี้ได้ — ย้อนไปพอครอบ
       .gte('leave_date', shiftDays(today, -45)),
     admin.from('store_settings').select('shop_lat, shop_lng, attendance_radius_m').limit(1).maybeSingle(),
+    // ยังไม่รัน supabase-migration-store-closures.sql = error → ถือว่าไม่มีวันปิดร้าน
+    admin.from('store_closures').select(CLOSURE_COLS).gte('end_date', range.start).lte('start_date', range.end),
+    admin.from('booth_trips').select('trip_date').gte('trip_date', range.start).lte('trip_date', range.end),
   ])
+  const cal: WorkCalendar = {
+    leaves: (leaves ?? []) as ApprovedLeave[],
+    closures: (closures ?? []) as StoreClosure[],
+    boothDates: ((booths ?? []) as { trip_date: string }[]).map((b) => b.trip_date),
+  }
   return {
     team: (team ?? []) as Emp[],
-    leaves: (leaves ?? []) as ApprovedLeave[],
+    cal,
     shop: store as { shop_lat: number | null; shop_lng: number | null; attendance_radius_m: number | null } | null,
   }
 }
@@ -52,25 +61,22 @@ export async function GET() {
 
   const today = thaiToday()
   const month = today.slice(0, 7)
-  const { team, leaves, shop } = await context(admin, today)
+  const { team, cal, shop } = await context(admin, today)
 
-  const [{ data: records }, firstUse, { data: closureRows }] = await Promise.all([
+  const [{ data: records }, firstUse] = await Promise.all([
     admin
       .from('attendance')
       .select(ATTENDANCE_COLS)
       .in('employee_id', team.map((e) => e.id))
-      .gte('work_date', `${month}-01`)
+      .gte('work_date', attendanceRange(month).start)
       .lte('work_date', today),
     firstUseDates(admin as never, [emp.id]),
-    // ยังไม่รัน supabase-migration-store-closures.sql = error → ถือว่าไม่มีวันปิดร้าน
-    admin.from('store_closures').select(CLOSURE_COLS).gte('end_date', `${month}-01`).lte('start_date', today),
   ])
-  const closures = (closureRows ?? []) as StoreClosure[]
-  const closedToday = closureOn(today, closures)
+  const closedToday = closureOn(today, cal.closures)
   const recs = (records ?? []) as AttendanceRecord[]
   const mine = recs.find((r) => r.employee_id === emp.id && r.work_date === today) ?? null
   // ใช้ทีมทั้งหมดคิด (ธงกะชน) แต่ส่งกลับแค่ของตัวเอง
-  const summary = summarizeMonth(month, team, recs, leaves, today, firstUse, closures).find((s) => s.emp.id === emp.id)
+  const summary = summarizeMonth(month, team, recs, cal, today, firstUse).find((s) => s.emp.id === emp.id)
 
   return NextResponse.json({
     tracked: true,
@@ -78,7 +84,8 @@ export async function GET() {
     today,
     record: mine,
     closedToday: closedToday ? { reason: closedToday.reason, end_date: closedToday.end_date } : null,
-    suggestedShift: guessShift(new Date().toISOString(), othersOff(emp.id, today, team, leaves)),
+    suggestedShift: guessShift(new Date().toISOString(), emp, today, team, cal),
+    boothToday: cal.boothDates.includes(today),
     shopReady: shop?.shop_lat != null && shop?.shop_lng != null,
     radius: shop?.attendance_radius_m ?? DEFAULT_RADIUS_M,
     month: summary
@@ -107,7 +114,7 @@ export async function POST(request: NextRequest) {
   }
 
   const today = thaiToday()
-  const { team, leaves, shop } = await context(admin, today)
+  const { team, cal, shop } = await context(admin, today)
   if (shop?.shop_lat == null || shop?.shop_lng == null) {
     return bad('ร้านยังไม่ได้ตั้งพิกัด — ให้เจ้าของร้านตั้งที่หน้าเงินเดือน แท็บเวลาเข้างาน', 503)
   }
@@ -115,14 +122,6 @@ export async function POST(request: NextRequest) {
   const radius = shop.attendance_radius_m ?? DEFAULT_RADIUS_M
   const distance = Math.round(distanceM(lat, lng, shop.shop_lat, shop.shop_lng))
   const acc = Number.isFinite(accuracy) ? Math.round(accuracy) : null
-  if (distance > radius) {
-    return bad(
-      `อยู่ห่างจากร้าน ${distance.toLocaleString('th-TH')} เมตร (กดได้ภายใน ${radius} เมตร)` +
-        (acc && acc > 50 ? ` · GPS คลาดได้ถึง ${acc} เมตร ลองออกมาใกล้ประตู/หน้าต่างแล้วกดใหม่` : ''),
-      403,
-      { distance, accuracy: acc },
-    )
-  }
 
   const now = new Date().toISOString()
   const { data: existing } = await admin
@@ -132,12 +131,23 @@ export async function POST(request: NextRequest) {
     .eq('work_date', today)
     .maybeSingle()
   const rec = existing as AttendanceRecord | null
+  const shift: Shift = action === 'out' && rec ? rec.shift : body.shift in SHIFTS ? body.shift : guessShift(now, emp, today, team, cal)
+  if (action === 'in' && shift === 'booth' && !cal.boothDates.includes(today)) {
+    return bad('วันนี้ยังไม่มีรอบออกบูธ — เปิดรอบที่เมนูงานออกบูธก่อน แล้วกดใหม่')
+  }
+
+  // ไปบูธไม่ได้อยู่ที่ร้าน — ไม่บังคับระยะ แต่เก็บไว้ให้เจ้าของเห็นว่ากดห่างจากร้านแค่ไหน
+  if (shift !== 'booth' && distance > radius) {
+    return bad(
+      `อยู่ห่างจากร้าน ${distance.toLocaleString('th-TH')} เมตร (กดได้ภายใน ${radius} เมตร)` +
+        (acc && acc > 50 ? ` · GPS คลาดได้ถึง ${acc} เมตร ลองออกมาใกล้ประตู/หน้าต่างแล้วกดใหม่` : ''),
+      403,
+      { distance, accuracy: acc },
+    )
+  }
 
   if (action === 'in') {
     if (rec?.clock_in_at) return bad('วันนี้กดเข้างานไปแล้ว', 409)
-    const shift: Shift = body.shift in SHIFTS
-      ? body.shift
-      : guessShift(now, othersOff(emp.id, today, team, leaves))
     const row = {
       employee_id: emp.id,
       work_date: today,

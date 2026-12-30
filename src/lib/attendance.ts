@@ -3,16 +3,19 @@
 // ตัวเลขทั้งหมดในนี้เป็น "ข้อแนะนำ" ให้เจ้าของดูตอนทำเงินเดือน ไม่ได้หักเงินเอง
 //
 // กะ: เช้า 9–17 · บ่าย 12–20 · วันที่อีกคนหยุด/ลา คนที่มาอยู่ยาว 9–20
+// วันออกบูธ (มีรอบใน booth_trips): คนไปบูธ 6–17 · คนเฝ้าร้าน 9–20
+// สลับวันหยุด: ขาดวันทำงาน + มาทำวันหยุดประจำของตัวเองในสัปดาห์เดียวกัน (จ.–อา.) = จับคู่ให้เอง 1 ต่อ 1
 // พนักงานเลือกกะเองตอนกดเข้างาน (สลับกะกันได้) ระบบเดาให้ก่อน แล้วติดธงถ้าข้อมูลไม่เข้ากัน
 
 import { weekday } from '@/lib/payroll'
 
-export type Shift = 'morning' | 'afternoon' | 'full'
+export type Shift = 'morning' | 'afternoon' | 'full' | 'booth'
 
 export const SHIFTS: Record<Shift, { label: string; start: string; end: string }> = {
   morning: { label: 'กะเช้า', start: '09:00', end: '17:00' },
   afternoon: { label: 'กะบ่าย', start: '12:00', end: '20:00' },
   full: { label: 'ทั้งวัน', start: '09:00', end: '20:00' },
+  booth: { label: 'ออกบูธ', start: '06:00', end: '17:00' },
 }
 
 /** เข้างานเกินเวลาเริ่มกะกี่นาทีถึงนับว่าสาย (เกิน 20 = สาย, 20 พอดียังไม่สาย) */
@@ -49,6 +52,8 @@ export interface AttendanceEmployee {
   start_date: string | null
   end_date?: string | null
   active: boolean
+  /** ทำงานวันออกบูธ */
+  booth_staff?: boolean
 }
 
 /** วันลาที่อนุมัติแล้ว */
@@ -64,6 +69,14 @@ export interface StoreClosure {
   start_date: string
   end_date: string
   reason: string | null
+}
+
+/** สิ่งที่กำหนดว่าวันไหนใครต้องมา นอกจากวันหยุดประจำของแต่ละคน */
+export interface WorkCalendar {
+  leaves: ApprovedLeave[]
+  closures: StoreClosure[]
+  /** วันที่มีรอบออกบูธ */
+  boothDates: string[]
 }
 
 export const CLOSURE_COLS = 'id, start_date, end_date, reason'
@@ -96,6 +109,12 @@ export function distanceM(lat1: number, lng1: number, lat2: number, lng2: number
   return 2 * R * Math.asin(Math.sqrt(a))
 }
 
+/** ช่วงวันที่ต้องดึงมาคิดเดือนนี้ [start, end] — เผื่อหัวท้ายให้ครบสัปดาห์ เพราะสลับวันหยุดคร่อมเดือนได้ */
+export function attendanceRange(month: string) {
+  const start = `${month}-01`
+  return { start: addDays(start, -6), end: addDays(start, 37) }
+}
+
 function addDays(date: string, n: number) {
   const d = new Date(date + 'T00:00:00Z')
   d.setUTCDate(d.getUTCDate() + n)
@@ -125,19 +144,29 @@ function employed(emp: AttendanceEmployee, date: string) {
   return true
 }
 
+/** วันหยุดประจำสัปดาห์ของคนนี้ */
+const isDayOff = (emp: AttendanceEmployee, date: string) => (emp.days_off ?? []).includes(weekday(date))
+
+/** วันออกบูธใช้สองคน (คนไปบูธ + คนเฝ้าร้าน) — คนที่ตั้งให้ทำงานวันบูธต้องมาแม้ตรงวันหยุดประจำ (ได้ค่าทำงานวันหยุดในเงินบูธ) */
+const boothDuty = (emp: AttendanceEmployee, date: string, cal: WorkCalendar) =>
+  !!emp.booth_staff && cal.boothDates.includes(date)
+
 /** วันนั้นคนนี้ไม่ต้องมาทำงาน (วันหยุดประจำ หรือลา หรือยังไม่เริ่ม/ออกไปแล้ว) */
-export function isOff(emp: AttendanceEmployee, date: string, leaves: ApprovedLeave[]) {
-  return !employed(emp, date) || (emp.days_off ?? []).includes(weekday(date)) || onLeave(emp.id, date, leaves)
+export function isOff(emp: AttendanceEmployee, date: string, cal: WorkCalendar) {
+  return !employed(emp, date) || onLeave(emp.id, date, cal.leaves) || (isDayOff(emp, date) && !boothDuty(emp, date, cal))
 }
 
 /** คนอื่นที่ต้องกดเข้างานหยุดหมดวันนั้น → คนที่มาต้องอยู่ทั้งวัน */
-export function othersOff(empId: string, date: string, team: AttendanceEmployee[], leaves: ApprovedLeave[]) {
-  return team.filter((e) => e.id !== empId).every((e) => isOff(e, date, leaves))
+export function othersOff(empId: string, date: string, team: AttendanceEmployee[], cal: WorkCalendar) {
+  return team.filter((e) => e.id !== empId).every((e) => isOff(e, date, cal))
 }
 
 /** กะที่ระบบเลือกไว้ให้ตอนกดเข้างาน — พนักงานเปลี่ยนเองได้ */
-export function guessShift(nowIso: string, aloneToday: boolean): Shift {
-  if (aloneToday) return 'full'
+export function guessShift(nowIso: string, emp: AttendanceEmployee, date: string, team: AttendanceEmployee[], cal: WorkCalendar): Shift {
+  // วันออกบูธ: คนไปบูธเข้า 6:00 คนเฝ้าร้านเข้า 9:00 — แบ่งที่ 7:30
+  if (cal.boothDates.includes(date)) return bkkMinutes(nowIso) < hm('07:30') ? 'booth' : 'full'
+  // มาทำวันหยุดของตัวเอง = สลับวันหยุดกับอีกคน → วันนี้อยู่คนเดียว
+  if (isDayOff(emp, date) || othersOff(emp.id, date, team, cal)) return 'full'
   // ใกล้ 9:00 หรือ 12:00 มากกว่ากัน — แบ่งที่ 10:30
   return bkkMinutes(nowIso) < hm('10:30') ? 'morning' : 'afternoon'
 }
@@ -156,6 +185,45 @@ export function earlyOutMinutes(rec: Pick<AttendanceRecord, 'shift' | 'clock_out
   return early > EARLY_OUT_MIN ? early : 0
 }
 
+// ---------- สลับวันหยุด ----------
+
+/**
+ * จับคู่สลับวันหยุดของคนคนหนึ่ง: วันที่ขาด ↔ วันหยุดประจำที่มาทำแทน ในสัปดาห์เดียวกัน (จ.–อา.)
+ * คืน map สองทาง (วันที่ขาด → วันที่มาแทน และกลับกัน)
+ *
+ * วันหยุดที่ตรงวันออกบูธไม่เอามาแลก เพราะได้ค่าทำงานวันหยุดในเงินบูธไปแล้ว
+ */
+export function pairSwaps(
+  emp: AttendanceEmployee,
+  recs: Map<string, AttendanceRecord>, // วันที่ → บันทึกของคนนี้
+  dates: string[],
+  cal: WorkCalendar,
+  today: string,
+) {
+  const weeks = new Map<string, { absent: string[]; extra: string[] }>()
+  for (const date of dates) {
+    if (date > today || !employed(emp, date) || closureOn(date, cal.closures) || onLeave(emp.id, date, cal.leaves)) continue
+    const monday = addDays(date, -((weekday(date) + 6) % 7))
+    const week = weeks.get(monday) ?? { absent: [], extra: [] }
+    weeks.set(monday, week)
+    const came = !!recs.get(date)?.clock_in_at
+    if (isDayOff(emp, date)) {
+      if (came && !boothDuty(emp, date, cal)) week.extra.push(date)
+    } else if (!came && date < today) week.absent.push(date)
+  }
+
+  const pairs = new Map<string, string>()
+  for (const { absent, extra } of weeks.values()) {
+    // วันที่เจ้าของตรวจให้แล้วใช้สิทธิ์แลกก่อน — ไม่งั้นวันเดียวจะไปล้างธงให้วันขาดอื่นได้อีก
+    const order = [...absent].sort((a, b) => Number(!!recs.get(b)?.excused) - Number(!!recs.get(a)?.excused) || a.localeCompare(b))
+    order.slice(0, extra.length).forEach((d, i) => {
+      pairs.set(d, extra[i])
+      pairs.set(extra[i], d)
+    })
+  }
+  return pairs
+}
+
 // ---------- สรุปรายเดือน ----------
 
 export type DayStatus = 'worked' | 'off' | 'missing' | 'pending' | 'excused'
@@ -164,8 +232,10 @@ export interface DayRow {
   date: string
   status: DayStatus
   rec: AttendanceRecord | null
-  /** ร้านปิด ลา หรือวันหยุดประจำ */
-  offReason: 'closed' | 'leave' | 'day-off' | null
+  /** ร้านปิด ลา วันหยุดประจำ หรือสลับวันหยุดกับวันอื่น */
+  offReason: 'closed' | 'leave' | 'day-off' | 'swap' | null
+  /** สลับกับวันไหน (ทั้งวันที่หยุดแทนและวันที่มาทำแทน) */
+  swapWith: string | null
   /** ร้านปิดเพราะอะไร (เฉพาะ offReason = closed) */
   closedReason: string | null
   late: number
@@ -191,18 +261,27 @@ export interface EmployeeMonth<E extends AttendanceEmployee = AttendanceEmployee
 export function summarizeMonth<E extends AttendanceEmployee>(
   month: string, // 'YYYY-MM'
   team: E[],
+  /** ดึงมาทั้งช่วง attendanceRange(month) ไม่ใช่แค่ในเดือน */
   records: AttendanceRecord[],
-  leaves: ApprovedLeave[],
+  cal: WorkCalendar,
   today: string,
   /** วันแรกที่แต่ละคนเริ่มกด (ดู firstUseDates) */
   firstUse: Record<string, string>,
-  closures: StoreClosure[],
 ): EmployeeMonth<E>[] {
   const first = `${month}-01`
   const dates: string[] = []
   for (let d = first; d.slice(0, 7) === month && d <= today; d = addDays(d, 1)) dates.push(d)
 
   const byKey = new Map(records.map((r) => [`${r.employee_id}|${r.work_date}`, r]))
+
+  const range = attendanceRange(month)
+  const spanDates: string[] = []
+  for (let d = range.start; d <= range.end; d = addDays(d, 1)) spanDates.push(d)
+  const swaps = new Map(team.map((e) => {
+    const mine = new Map(records.filter((r) => r.employee_id === e.id).map((r) => [r.work_date, r]))
+    const from = firstUse[e.id]
+    return [e.id, from ? pairSwaps(e, mine, spanDates.filter((d) => d >= from), cal, today) : new Map<string, string>()]
+  }))
 
   return team.map((emp) => {
     const start = firstUse[emp.id]
@@ -211,22 +290,24 @@ export function summarizeMonth<E extends AttendanceEmployee>(
     for (const date of dates) {
       if (!start || date < start || !employed(emp, date)) continue
       const rec = byKey.get(`${emp.id}|${date}`) ?? null
-      const dayOff = (emp.days_off ?? []).includes(weekday(date))
-      const leave = onLeave(emp.id, date, leaves)
-      const closure = closureOn(date, closures)
-      const offReason = closure ? 'closed' : leave ? 'leave' : dayOff ? 'day-off' : null
+      const boothDay = cal.boothDates.includes(date)
+      const dayOff = isDayOff(emp, date) && !boothDuty(emp, date, cal)
+      const leave = onLeave(emp.id, date, cal.leaves)
+      const closure = closureOn(date, cal.closures)
+      const swapWith = swaps.get(emp.id)?.get(date) ?? null
+      const offReason = closure ? 'closed' : leave ? 'leave' : dayOff ? 'day-off' : swapWith ? 'swap' : null
       const closedReason = closure?.reason ?? null
       const flags: string[] = []
 
       if (rec?.excused) {
-        days.push({ date, status: rec.clock_in_at ? 'worked' : 'excused', rec, offReason, closedReason, late: 0, earlyOut: 0, flags })
+        days.push({ date, status: rec.clock_in_at ? 'worked' : 'excused', rec, offReason, swapWith, closedReason, late: 0, earlyOut: 0, flags })
         continue
       }
 
       if (!rec?.clock_in_at) {
-        if (offReason) days.push({ date, status: 'off', rec, offReason, closedReason, late: 0, earlyOut: 0, flags })
-        else if (date < today) days.push({ date, status: 'missing', rec, offReason, closedReason, late: 0, earlyOut: 0, flags: ['ไม่มีบันทึกเข้างาน'] })
-        else days.push({ date, status: 'pending', rec, offReason, closedReason, late: 0, earlyOut: 0, flags })
+        if (offReason) days.push({ date, status: 'off', rec, offReason, swapWith, closedReason, late: 0, earlyOut: 0, flags })
+        else if (date < today) days.push({ date, status: 'missing', rec, offReason, swapWith, closedReason, late: 0, earlyOut: 0, flags: ['ไม่มีบันทึกเข้างาน'] })
+        else days.push({ date, status: 'pending', rec, offReason, swapWith, closedReason, late: 0, earlyOut: 0, flags })
         continue
       }
 
@@ -234,13 +315,14 @@ export function summarizeMonth<E extends AttendanceEmployee>(
       if (closure) {
         flags.push('เข้างานวันที่ร้านปิด')
         if (!rec.clock_out_at && date < today) flags.push('ไม่ได้กดออกงาน')
-        days.push({ date, status: 'worked', rec, offReason, closedReason, late: 0, earlyOut: 0, flags })
+        days.push({ date, status: 'worked', rec, offReason, swapWith, closedReason, late: 0, earlyOut: 0, flags })
         continue
       }
 
       const late = lateMinutes(rec)
       const earlyOut = earlyOutMinutes(rec)
-      if (offReason) flags.push(offReason === 'leave' ? 'เข้างานวันที่ลา' : 'เข้างานวันหยุดประจำ (แลกวันหยุด?)')
+      if (offReason === 'leave') flags.push('เข้างานวันที่ลา')
+      else if (offReason === 'day-off' && !swapWith) flags.push('เข้างานวันหยุดประจำ (ยังไม่มีวันหยุดแทน)')
       if (!rec.clock_out_at && date < today) flags.push('ไม่ได้กดออกงาน')
       if (earlyOut) flags.push(`ออกก่อนเวลา ${earlyOut} นาที`)
 
@@ -249,13 +331,19 @@ export function summarizeMonth<E extends AttendanceEmployee>(
         .filter((e) => e.id !== emp.id)
         .map((e) => byKey.get(`${e.id}|${date}`))
         .filter((r): r is AttendanceRecord => !!r?.clock_in_at)
-      if (mates.length === 0) {
-        if (rec.shift !== 'full' && othersOff(emp.id, date, team, leaves)) flags.push('อีกคนหยุด ควรอยู่ทั้งวัน')
-      } else if (rec.shift === 'full' || mates.some((m) => m.shift === rec.shift || m.shift === 'full')) {
-        flags.push('กะชนกับอีกคน')
+      const shopMates = mates.filter((m) => m.shift !== 'booth')
+      if (rec.shift === 'booth') {
+        if (!boothDay) flags.push('กดออกบูธ แต่วันนี้ไม่มีรอบออกบูธ')
+        if (mates.length > shopMates.length) flags.push('กดออกบูธทั้งคู่')
+      } else if (shopMates.length > 0) {
+        if (rec.shift === 'full' || shopMates.some((m) => m.shift === rec.shift || m.shift === 'full')) flags.push('กะชนกับอีกคน')
+      } else if (rec.shift !== 'full') {
+        const alone = team.every((e) => e.id === emp.id || isOff(e, date, cal) || swaps.get(e.id)?.has(date))
+        if (mates.length > 0) flags.push('อีกคนไปบูธ ควรอยู่ทั้งวัน')
+        else if (alone) flags.push('อีกคนหยุด ควรอยู่ทั้งวัน')
       }
 
-      days.push({ date, status: 'worked', rec, offReason, closedReason, late, earlyOut, flags })
+      days.push({ date, status: 'worked', rec, offReason, swapWith, closedReason, late, earlyOut, flags })
     }
 
     const worked = days.filter((d) => d.status === 'worked')

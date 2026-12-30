@@ -166,7 +166,7 @@ export default function PayrollClient({
         <EmployeesTab employees={employees} profiles={profiles} separations={separations} leaveTypes={leaveTypes} leaveRecords={leaveRecords} />
       )}
 
-      {tab === 'attendance' && <AttendanceTab employees={employees} leaveRecords={leaveRecords} />}
+      {tab === 'attendance' && <AttendanceTab employees={employees} leaveRecords={leaveRecords} boothTrips={boothTrips} />}
 
       {tab === 'leave' && (
         leaveReady ? (

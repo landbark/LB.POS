@@ -15,6 +15,7 @@ type Data =
       record: AttendanceRecord | null
       closedToday: { reason: string | null; end_date: string } | null
       suggestedShift: Shift
+      boothToday: boolean
       shopReady: boolean
       radius: number
       month: { lateDays: number; lateTotal: number; workedDays: number; days: DayRow[] } | null
@@ -38,6 +39,10 @@ function getPosition(): Promise<GeolocationPosition> {
     }, { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 })
   })
 }
+
+const SHOP_SHIFTS: Shift[] = ['morning', 'afternoon', 'full']
+/** วันออกบูธ: คนนึงไปบูธ อีกคนเฝ้าร้านทั้งวัน */
+const BOOTH_DAY_SHIFTS: Shift[] = ['booth', 'full']
 
 export default function AttendanceCard() {
   const [data, setData] = useState<Data | null>(null)
@@ -119,8 +124,8 @@ export default function AttendanceCard() {
       {!rec?.clock_in_at ? (
         <>
           <p className="text-xs font-medium text-gray-600 mb-1.5">วันนี้เข้ากะไหน</p>
-          <div className="grid grid-cols-3 gap-2 mb-3">
-            {(Object.keys(SHIFTS) as Shift[]).map((s) => (
+          <div className={`grid gap-2 mb-3 ${data.boothToday ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            {(data.boothToday ? BOOTH_DAY_SHIFTS : SHOP_SHIFTS).map((s) => (
               <button
                 key={s}
                 onClick={() => setShift(s)}
@@ -128,7 +133,7 @@ export default function AttendanceCard() {
                   chosen === s ? 'border-[#C4865A] bg-[#FDF6EE] text-[#7A4E2D]' : 'border-gray-200 text-gray-600'
                 }`}
               >
-                <span className="block text-sm font-semibold">{SHIFTS[s].label}</span>
+                <span className="block text-sm font-semibold">{data.boothToday && s === 'full' ? 'เฝ้าร้าน' : SHIFTS[s].label}</span>
                 <span className="block text-[11px]">{SHIFTS[s].start}–{SHIFTS[s].end}</span>
               </button>
             ))}
@@ -169,7 +174,7 @@ export default function AttendanceCard() {
       )}
 
       <p className="text-[11px] text-gray-400 mt-2">
-        กดได้เมื่ออยู่ในร้าน (ไม่เกิน {data.radius} เมตร) · เข้าเกินเวลาเริ่มกะ {LATE_GRACE_MIN} นาทีนับว่าสาย · ลืมกดแจ้งเจ้าของร้านให้แก้ได้
+        กดได้เมื่ออยู่ในร้าน (ไม่เกิน {data.radius} เมตร){data.boothToday && ' คนไปบูธกดจากที่บูธได้เลย'} · เข้าเกินเวลาเริ่มกะ {LATE_GRACE_MIN} นาทีนับว่าสาย · ลืมกดแจ้งเจ้าของร้านให้แก้ได้
       </p>
 
       {month && month.workedDays > 0 && (
