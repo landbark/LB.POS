@@ -58,6 +58,16 @@ export interface ApprovedLeave {
   days: number
 }
 
+/** ช่วงวันที่ร้านปิดทั้งร้าน (store_closures) — รวมวันแรกและวันสุดท้าย */
+export interface StoreClosure {
+  id: string
+  start_date: string
+  end_date: string
+  reason: string | null
+}
+
+export const CLOSURE_COLS = 'id, start_date, end_date, reason'
+
 // ---------- เวลา/ระยะ ----------
 
 const hm = (t: string) => {
@@ -101,6 +111,11 @@ export function onLeave(empId: string, date: string, leaves: ApprovedLeave[]) {
     const last = addDays(l.leave_date, Math.max(1, Math.ceil(Number(l.days))) - 1)
     return date >= l.leave_date && date <= last
   })
+}
+
+/** ร้านปิดวันนั้นไหม — คืนช่วงที่ปิด (ไว้โชว์เหตุผล) */
+export function closureOn(date: string, closures: StoreClosure[]) {
+  return closures.find((c) => date >= c.start_date && date <= c.end_date) ?? null
 }
 
 /** ยังเป็นพนักงานอยู่วันนั้นไหม */
@@ -149,8 +164,10 @@ export interface DayRow {
   date: string
   status: DayStatus
   rec: AttendanceRecord | null
-  /** วันหยุดประจำหรือลา */
-  offReason: 'day-off' | 'leave' | null
+  /** ร้านปิด ลา หรือวันหยุดประจำ */
+  offReason: 'closed' | 'leave' | 'day-off' | null
+  /** ร้านปิดเพราะอะไร (เฉพาะ offReason = closed) */
+  closedReason: string | null
   late: number
   earlyOut: number
   flags: string[]
@@ -179,6 +196,7 @@ export function summarizeMonth<E extends AttendanceEmployee>(
   today: string,
   /** วันแรกที่แต่ละคนเริ่มกด (ดู firstUseDates) */
   firstUse: Record<string, string>,
+  closures: StoreClosure[],
 ): EmployeeMonth<E>[] {
   const first = `${month}-01`
   const dates: string[] = []
@@ -195,18 +213,28 @@ export function summarizeMonth<E extends AttendanceEmployee>(
       const rec = byKey.get(`${emp.id}|${date}`) ?? null
       const dayOff = (emp.days_off ?? []).includes(weekday(date))
       const leave = onLeave(emp.id, date, leaves)
-      const offReason = leave ? 'leave' : dayOff ? 'day-off' : null
+      const closure = closureOn(date, closures)
+      const offReason = closure ? 'closed' : leave ? 'leave' : dayOff ? 'day-off' : null
+      const closedReason = closure?.reason ?? null
       const flags: string[] = []
 
       if (rec?.excused) {
-        days.push({ date, status: rec.clock_in_at ? 'worked' : 'excused', rec, offReason, late: 0, earlyOut: 0, flags })
+        days.push({ date, status: rec.clock_in_at ? 'worked' : 'excused', rec, offReason, closedReason, late: 0, earlyOut: 0, flags })
         continue
       }
 
       if (!rec?.clock_in_at) {
-        if (offReason) days.push({ date, status: 'off', rec, offReason, late: 0, earlyOut: 0, flags })
-        else if (date < today) days.push({ date, status: 'missing', rec, offReason, late: 0, earlyOut: 0, flags: ['ไม่มีบันทึกเข้างาน'] })
-        else days.push({ date, status: 'pending', rec, offReason, late: 0, earlyOut: 0, flags })
+        if (offReason) days.push({ date, status: 'off', rec, offReason, closedReason, late: 0, earlyOut: 0, flags })
+        else if (date < today) days.push({ date, status: 'missing', rec, offReason, closedReason, late: 0, earlyOut: 0, flags: ['ไม่มีบันทึกเข้างาน'] })
+        else days.push({ date, status: 'pending', rec, offReason, closedReason, late: 0, earlyOut: 0, flags })
+        continue
+      }
+
+      // ร้านปิดแต่มีคนเข้ามา (เช่นนับสต็อค) — ไม่มีกะให้เทียบ บอกแค่ว่ามา ไม่คิดสาย/ออกก่อน/กะชน
+      if (closure) {
+        flags.push('เข้างานวันที่ร้านปิด')
+        if (!rec.clock_out_at && date < today) flags.push('ไม่ได้กดออกงาน')
+        days.push({ date, status: 'worked', rec, offReason, closedReason, late: 0, earlyOut: 0, flags })
         continue
       }
 
@@ -227,7 +255,7 @@ export function summarizeMonth<E extends AttendanceEmployee>(
         flags.push('กะชนกับอีกคน')
       }
 
-      days.push({ date, status: 'worked', rec, offReason, late, earlyOut, flags })
+      days.push({ date, status: 'worked', rec, offReason, closedReason, late, earlyOut, flags })
     }
 
     const worked = days.filter((d) => d.status === 'worked')

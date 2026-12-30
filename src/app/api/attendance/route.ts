@@ -4,8 +4,8 @@ import { getStaff } from '@/lib/require-staff'
 import { myEmployee } from '@/lib/my-employee'
 import { thaiToday } from '@/lib/thaiDate'
 import {
-  ATTENDANCE_COLS, DEFAULT_RADIUS_M, SHIFTS, distanceM, firstUseDates, guessShift, othersOff, summarizeMonth,
-  type ApprovedLeave, type AttendanceEmployee, type AttendanceRecord, type Shift,
+  ATTENDANCE_COLS, CLOSURE_COLS, DEFAULT_RADIUS_M, SHIFTS, closureOn, distanceM, firstUseDates, guessShift, othersOff, summarizeMonth,
+  type ApprovedLeave, type AttendanceEmployee, type AttendanceRecord, type Shift, type StoreClosure,
 } from '@/lib/attendance'
 
 /**
@@ -54,7 +54,7 @@ export async function GET() {
   const month = today.slice(0, 7)
   const { team, leaves, shop } = await context(admin, today)
 
-  const [{ data: records }, firstUse] = await Promise.all([
+  const [{ data: records }, firstUse, { data: closureRows }] = await Promise.all([
     admin
       .from('attendance')
       .select(ATTENDANCE_COLS)
@@ -62,17 +62,22 @@ export async function GET() {
       .gte('work_date', `${month}-01`)
       .lte('work_date', today),
     firstUseDates(admin as never, [emp.id]),
+    // ยังไม่รัน supabase-migration-store-closures.sql = error → ถือว่าไม่มีวันปิดร้าน
+    admin.from('store_closures').select(CLOSURE_COLS).gte('end_date', `${month}-01`).lte('start_date', today),
   ])
+  const closures = (closureRows ?? []) as StoreClosure[]
+  const closedToday = closureOn(today, closures)
   const recs = (records ?? []) as AttendanceRecord[]
   const mine = recs.find((r) => r.employee_id === emp.id && r.work_date === today) ?? null
   // ใช้ทีมทั้งหมดคิด (ธงกะชน) แต่ส่งกลับแค่ของตัวเอง
-  const summary = summarizeMonth(month, team, recs, leaves, today, firstUse).find((s) => s.emp.id === emp.id)
+  const summary = summarizeMonth(month, team, recs, leaves, today, firstUse, closures).find((s) => s.emp.id === emp.id)
 
   return NextResponse.json({
     tracked: true,
     name: emp.nickname || emp.full_name,
     today,
     record: mine,
+    closedToday: closedToday ? { reason: closedToday.reason, end_date: closedToday.end_date } : null,
     suggestedShift: guessShift(new Date().toISOString(), othersOff(emp.id, today, team, leaves)),
     shopReady: shop?.shop_lat != null && shop?.shop_lng != null,
     radius: shop?.attendance_radius_m ?? DEFAULT_RADIUS_M,

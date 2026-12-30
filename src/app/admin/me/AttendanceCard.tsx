@@ -13,6 +13,7 @@ type Data =
       name: string
       today: string
       record: AttendanceRecord | null
+      closedToday: { reason: string | null; end_date: string } | null
       suggestedShift: Shift
       shopReady: boolean
       radius: number
@@ -101,6 +102,13 @@ export default function AttendanceCard() {
         <p className="text-sm font-semibold text-gray-900">เข้างาน / ออกงาน</p>
         <p className="text-xs text-gray-400">{shortDate(data.today)}</p>
       </div>
+
+      {data.closedToday && !rec?.clock_in_at && (
+        <p className="mb-3 rounded-lg bg-[#FDF6EE] px-3 py-2 text-xs text-[#7A4E2D]">
+          วันนี้ร้านปิด{data.closedToday.reason ? ` (${data.closedToday.reason})` : ''}
+          {data.closedToday.end_date > data.today && ` ถึง ${shortDate(data.closedToday.end_date)}`} — ไม่ต้องกดเข้างาน
+        </p>
+      )}
 
       {!data.shopReady && (
         <p className="mb-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">

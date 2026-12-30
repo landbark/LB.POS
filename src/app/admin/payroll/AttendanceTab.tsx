@@ -8,8 +8,8 @@ import { shiftMonth, thaiMonthLabel, thaiToday } from '@/lib/thaiDate'
 import { shortDate, type LeaveRecord } from '@/lib/leave'
 import { DAY_SHORT_TH, baht, weekday, type Employee } from '@/lib/payroll'
 import {
-  ATTENDANCE_COLS, DEFAULT_RADIUS_M, LATE_GRACE_MIN, SHIFTS, bkkTime, firstUseDates, summarizeMonth,
-  type AttendanceRecord, type DayRow, type Shift,
+  ATTENDANCE_COLS, CLOSURE_COLS, DEFAULT_RADIUS_M, LATE_GRACE_MIN, SHIFTS, bkkTime, firstUseDates, summarizeMonth,
+  type AttendanceRecord, type DayRow, type Shift, type StoreClosure,
 } from '@/lib/attendance'
 
 type Emp = Employee & { track_attendance?: boolean }
@@ -33,6 +33,8 @@ export default function AttendanceTab({ employees, leaveRecords }: { employees: 
   const [records, setRecords] = useState<AttendanceRecord[]>([])
   const [firstUse, setFirstUse] = useState<Record<string, string>>({})
   const [shop, setShop] = useState<Shop | null>(null)
+  // null = ยังโหลดไม่เสร็จ · 'missing' = ยังไม่ได้สร้างตาราง
+  const [closures, setClosures] = useState<StoreClosure[] | 'missing' | null>(null)
   const [ready, setReady] = useState<boolean | null>(null)
   const [tracked, setTracked] = useState<Set<string>>(
     () => new Set(employees.filter((e) => e.track_attendance).map((e) => e.id)),
@@ -46,11 +48,13 @@ export default function AttendanceTab({ employees, leaveRecords }: { employees: 
     const supabase = createClient()
     const ids = team.map((e) => e.id)
     const next = shiftMonth(month, 1)
-    const [{ data, error }, { data: store }, first] = await Promise.all([
+    const [{ data, error }, { data: store }, first, closed] = await Promise.all([
       supabase.from('attendance').select(ATTENDANCE_COLS).gte('work_date', `${month}-01`).lt('work_date', `${next}-01`),
       supabase.from('store_settings').select('id, shop_lat, shop_lng, attendance_radius_m').limit(1).maybeSingle(),
       firstUseDates(supabase as never, ids),
+      supabase.from('store_closures').select(CLOSURE_COLS).order('start_date'),
     ])
+    setClosures(closed.error ? 'missing' : ((closed.data ?? []) as StoreClosure[]))
     setReady(!error)
     setRecords((data ?? []) as AttendanceRecord[])
     setShop(store as Shop | null)
@@ -65,8 +69,8 @@ export default function AttendanceTab({ employees, leaveRecords }: { employees: 
   }, [load])
 
   const summary = useMemo(
-    () => summarizeMonth(month, team, records, leaveRecords, today, firstUse),
-    [month, team, records, leaveRecords, today, firstUse],
+    () => summarizeMonth(month, team, records, leaveRecords, today, firstUse, Array.isArray(closures) ? closures : []),
+    [month, team, records, leaveRecords, today, firstUse, closures],
   )
 
   if (!migrated || ready === false) {
@@ -92,6 +96,7 @@ export default function AttendanceTab({ employees, leaveRecords }: { employees: 
   return (
     <div className="space-y-4">
       <ShopLocation shop={shop} onSaved={load} />
+      {closures && <Closures closures={closures} month={month} today={today} onSaved={load} />}
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1 bg-white border border-gray-200 rounded-lg">
@@ -169,11 +174,16 @@ export default function AttendanceTab({ employees, leaveRecords }: { employees: 
   )
 }
 
+function offLabel(day: DayRow) {
+  if (day.offReason === 'closed') return `ร้านปิด${day.closedReason ? ` · ${day.closedReason}` : ''}`
+  return day.offReason === 'leave' ? 'ลา' : 'วันหยุด'
+}
+
 function DayLine({ day, onEdit }: { day: DayRow; onEdit: () => void }) {
   const { rec } = day
   const label = `${DAY_SHORT_TH[weekday(day.date)]} ${shortDate(day.date)}`
   let body: React.ReactNode
-  if (day.status === 'off') body = <span className="text-gray-400">{day.offReason === 'leave' ? 'ลา' : 'วันหยุด'}</span>
+  if (day.status === 'off') body = <span className="text-gray-400">{offLabel(day)}</span>
   else if (day.status === 'excused') body = <span className="text-gray-500">ไม่นับ{rec?.note ? ` · ${rec.note}` : ''}</span>
   else if (day.status === 'pending') body = <span className="text-gray-400">ยังไม่กดเข้างาน</span>
   else if (day.status === 'missing') body = null
@@ -307,6 +317,96 @@ function EditModal({ empName, empId, date, rec, onClose, onSaved }: {
             {saving ? 'กำลังบันทึก…' : 'บันทึก'}
           </button>
         </div>
+      </div>
+    </div>
+  )
+}
+
+/** วันปิดร้าน — ตั้งช่วงครั้งเดียว ทุกคนไม่ต้องกดเข้างานและไม่ติดธง (ตั้งล่วงหน้าหรือย้อนหลังก็ได้) */
+function Closures({ closures, month, today, onSaved }: {
+  closures: StoreClosure[] | 'missing'
+  month: string
+  today: string
+  onSaved: () => void
+}) {
+  const [from, setFrom] = useState(today)
+  const [to, setTo] = useState(today)
+  const [reason, setReason] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  if (closures === 'missing') {
+    return (
+      <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+        ตั้งวันปิดร้านยังไม่ได้ — ต้องรัน <code>supabase-migration-store-closures.sql</code> ใน Supabase SQL Editor ก่อน
+      </div>
+    )
+  }
+
+  // ช่วงที่จบก่อนเดือนที่เปิดดูอยู่ไม่ต้องโชว์ เปิดเดือนเก่าก็เห็นเอง
+  const shown = closures.filter((c) => c.end_date >= `${month}-01`)
+
+  async function add() {
+    if (!from || !to) { toast.error('เลือกวันที่ก่อน'); return }
+    if (to < from) { toast.error('วันสุดท้ายต้องไม่ก่อนวันแรก'); return }
+    setSaving(true)
+    const { error } = await createClient()
+      .from('store_closures')
+      .insert({ start_date: from, end_date: to, reason: reason.trim() || null })
+    setSaving(false)
+    if (error) { toast.error('บันทึกไม่สำเร็จ: ' + error.message); return }
+    toast.success('บันทึกวันปิดร้านแล้ว')
+    setReason('')
+    onSaved()
+  }
+
+  async function remove(id: string) {
+    const { error } = await createClient().from('store_closures').delete().eq('id', id)
+    if (error) { toast.error('ลบไม่สำเร็จ: ' + error.message); return }
+    onSaved()
+  }
+
+  return (
+    <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-4 py-3">
+      <p className="text-sm font-semibold text-gray-900">วันปิดร้าน</p>
+      <p className="text-xs text-gray-500 mb-2">ช่วงนี้ไม่มีใครต้องกดเข้างาน ไม่ขึ้นว่าขาด — ตั้งล่วงหน้าหรือย้อนหลังก็ได้</p>
+      {shown.length > 0 && (
+        <div className="flex flex-wrap gap-2 mb-3">
+          {shown.map((c) => (
+            <span key={c.id} className="flex items-center gap-1.5 rounded-lg bg-[#FDF6EE] pl-3 pr-1.5 py-1 text-sm text-[#7A4E2D]">
+              {shortDate(c.start_date)}{c.end_date !== c.start_date && ` – ${shortDate(c.end_date)}`}
+              {c.reason && ` · ${c.reason}`}
+              <button onClick={() => remove(c.id)} className="p-1 text-[#7A4E2D]/50 hover:text-red-600" aria-label="ลบวันปิดร้าน">
+                <X size={14} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs text-gray-600">
+          วันแรก
+          <input
+            type="date"
+            className={`${inputClass} mt-1`}
+            value={from}
+            onChange={(e) => { setFrom(e.target.value); if (to < e.target.value) setTo(e.target.value) }}
+          />
+        </label>
+        <label className="text-xs text-gray-600">
+          วันสุดท้าย
+          <input type="date" className={`${inputClass} mt-1`} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+        </label>
+        <label className="text-xs text-gray-600 flex-1 min-w-32">
+          เหตุผล
+          <input className={`${inputClass} mt-1`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="เช่น ปีใหม่" />
+        </label>
+        <button
+          onClick={add}
+          disabled={saving}
+          className="bg-[#C4865A] hover:bg-[#7A4E2D] disabled:opacity-50 text-white text-sm font-medium px-4 py-2 rounded-lg"
+        >
+          {saving ? 'กำลังบันทึก…' : 'เพิ่ม'}
+        </button>
       </div>
     </div>
   )
