@@ -1,26 +1,20 @@
 import { createClient } from '@/lib/supabase/server'
 import { thaiToday } from '@/lib/thaiDate'
-import { fetchAll } from '@/lib/supabase/fetch-all'
+import { fetchLots, getCatalog, withLots } from '@/lib/catalog'
 import { isClinicOnly } from '@/lib/clinic'
 import { PROMOTION_SELECT, toPromotion } from '@/lib/promotions'
-import { PENDING_VISIT_SELECT, POS_PRODUCT_SELECT, toQueueVisits, type PendingVisitRow } from '@/lib/clinicQueue'
+import { PENDING_VISIT_SELECT, toQueueVisits, type PendingVisitRow } from '@/lib/clinicQueue'
+import type { Product } from '@/lib/types'
 import POSClient from './POSClient'
 
 export default async function POSPage() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
-  const [products, { data: promotions }, { data: pointsConfig }, { data: rewards }, { data: storeSettings }, { data: pendingVisits }, { data: boothTrip }, { data: openShift }, { data: profile }] = await Promise.all([
-    // ไล่ดึงทีละหน้า — supabase ตัดที่ 1000 แถว ส่วนร้านมีสินค้าเกินนั้นแล้ว
-    fetchAll((from, to) =>
-      supabase
-        .from('products')
-        .select(POS_PRODUCT_SELECT)
-        .eq('active', true)
-        .order('name')
-        .order('id')   // ชื่อสินค้าซ้ำได้ ต้องมีคีย์ไม่ซ้ำปิดท้าย ไม่งั้นแถวซ้ำ/หายระหว่างหน้า
-        .range(from, to)
-    ),
+  const [catalog, lots, { data: promotions }, { data: pointsConfig }, { data: rewards }, { data: storeSettings }, { data: pendingVisits }, { data: boothTrip }, { data: openShift }, { data: profile }] = await Promise.all([
+    // หน้านี้ถูกโหลดใหม่ทุกบิล — ตัวสินค้าใช้สำเนา ดึงสดแค่สต็อก (ดู lib/catalog)
+    getCatalog(supabase),
+    fetchLots(supabase),
     // โปรที่ใช้ได้วันนี้ทั้งหน้าร้านและบูธ — หน้าขายกรองตามโหมดเองทีหลัง (โหมดบูธอยู่ฝั่ง client)
     // end_date ว่าง = ไม่มีวันหมด (โปรบูธที่ใช้ซ้ำทุกรอบ)
     supabase
@@ -55,6 +49,8 @@ export default async function POSPage() {
     // ชื่อคนขาย — ใช้เขียน notes ของกะตอนเปิดกะจากหน้านี้
     supabase.from('profiles').select('name').eq('id', user?.id ?? '').maybeSingle(),
   ])
+
+  const products = withLots(catalog.filter((p) => p.active), lots) as unknown as Product[]
 
   // ปิดระบบแต้ม = ส่ง null ลงไป หน้าขายจะไม่คิด/ไม่ให้ใช้แต้มเลย (แต้มเดิมของลูกค้ายังอยู่)
   const activePointsConfig = pointsConfig?.enabled === false ? null : pointsConfig

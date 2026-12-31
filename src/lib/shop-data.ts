@@ -1,5 +1,6 @@
 import { cache } from 'react'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { fetchLots, getCatalog, withLots } from '@/lib/catalog'
 import { isClinicOnly } from '@/lib/clinic'
 import { getReservedQuantities } from '@/lib/order-stock'
 import type { Announcement, ShopProduct, ShippingZoneWithRates } from '@/lib/types'
@@ -102,19 +103,12 @@ function toShopProduct(row: RawShopProduct, reserved = 0): ShopProduct {
 /** สินค้าที่ขึ้นเว็บ — ต้องเปิด online_available, ยัง active และไม่ใช่ของคลินิก */
 export async function getShopProducts(): Promise<ShopProduct[]> {
   const admin = createAdminClient()
-  const [{ data }, reserved] = await Promise.all([
-    admin
-      .from('products')
-      .select(SHOP_PRODUCT_COLUMNS)
-      .eq('active', true)
-      .eq('online_available', true)
-      .order('name'),
-    getReservedQuantities(),
-  ])
+  const [catalog, lots, reserved] = await Promise.all([getCatalog(admin), fetchLots(admin), getReservedQuantities()])
 
-  return ((data ?? []) as unknown as RawShopProduct[])
-    .filter((row) => !isClinicOnly({ clinic_only: row.clinic_only, categories: row.categories }))
-    .map((row) => toShopProduct(row, reserved.get(row.id) ?? 0))
+  return withLots(
+    catalog.filter((p) => p.active && p.online_available && !isClinicOnly(p)),
+    lots,
+  ).map((row) => toShopProduct(row as unknown as RawShopProduct, reserved.get(row.id) ?? 0))
 }
 
 export async function getShopProduct(id: string): Promise<ShopProduct | null> {

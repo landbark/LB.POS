@@ -204,7 +204,9 @@ export default function POSClient({ products: allProducts, booth, shiftOpen, shi
   useEffect(() => {
     if (boothMode) return // ที่บูธไม่มีคลินิก
     const tick = () => { if (document.visibilityState === 'visible') refreshQueue() }
-    const timer = setInterval(tick, 15000)
+    // 30 วิ — เปิดค้างทั้งวันถามวันละเป็นพันครั้ง แต่ละครั้งกิน egress ของ Supabase (โควตา 5 GB/เดือน)
+    // สลับกลับมาที่แท็บนี้ก็ถามทันทีอยู่แล้ว
+    const timer = setInterval(tick, 30000)
     window.addEventListener('focus', tick)
     document.addEventListener('visibilitychange', tick)
     return () => {

@@ -104,7 +104,7 @@ export default function ShopClient({ products, freeShippingMin, pickupNote }: Pr
                 <Link href={`/shop/${product.id}`} className="block">
                   {product.image_url ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={product.image_url} alt={product.name} className="w-full aspect-square object-cover" />
+                    <img loading="lazy" src={product.image_url} alt={product.name} className="w-full aspect-square object-cover" />
                   ) : (
                     <div className="w-full aspect-square bg-brand-light flex items-center justify-center text-brand-muted">
                       <PackageSearch size={28} />

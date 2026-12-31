@@ -1,5 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
-import { fetchAll } from '@/lib/supabase/fetch-all'
+import { fetchLots, getCatalog, withLots, type CatalogProduct } from '@/lib/catalog'
 import Link from 'next/link'
 import { Plus, Boxes, Stethoscope } from 'lucide-react'
 import ProductsTable from './ProductsTable'
@@ -7,15 +7,21 @@ import BulkImportButton from './BulkImportButton'
 import ShopeeButton from './ShopeeButton'
 import { getStockRule } from '@/lib/marketplace'
 
-// เลือกเฉพาะคอลัมน์ที่ตารางกับปุ่ม Shopee ใช้จริง — `*` ลากคอลัมน์ยาวๆ (คำอธิบายเว็บ, ฉลากยา,
+// เลือกเฉพาะที่ตารางกับปุ่ม Shopee ใช้จริง — ส่งทั้งแถวไปจะลากคอลัมน์ยาวๆ (คำอธิบายเว็บ, ฉลากยา,
 // สรรพคุณ) มาด้วยทั้งที่หน้านี้ไม่ได้แสดง กลายเป็นหลายร้อย KB ที่ต้องส่งไป browser ทุกครั้ง
-const COLUMNS = `
-  id, name, sku, barcode, search_keywords, price, booth_price, unit, min_stock, active,
-  is_service, on_shopee, online_available, image_url, weight_grams, clinic_only, vat_applicable,
-  categories(name, clinic_only, vat_applicable),
-  product_lots(id, lot_number, expiry_date, quantity),
-  product_units!product_units_product_id_fkey(id, unit_name, factor, price, barcode, sellable_pos, active)
-`
+const tableRow = (p: CatalogProduct) => ({
+  id: p.id, name: p.name, sku: p.sku, barcode: p.barcode, search_keywords: p.search_keywords,
+  price: p.price, booth_price: p.booth_price, unit: p.unit, min_stock: p.min_stock, active: p.active,
+  is_service: p.is_service, on_shopee: p.on_shopee, online_available: p.online_available,
+  image_url: p.image_url, weight_grams: p.weight_grams, clinic_only: p.clinic_only, vat_applicable: p.vat_applicable,
+  categories: p.categories && {
+    name: p.categories.name, clinic_only: p.categories.clinic_only, vat_applicable: p.categories.vat_applicable,
+  },
+  product_units: p.product_units?.map((u) => ({
+    id: u.id, unit_name: u.unit_name, factor: u.factor, price: u.price,
+    barcode: u.barcode, sellable_pos: u.sellable_pos, active: u.active,
+  })),
+})
 
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ type?: string }> }) {
   // ?type=service เปิดมาเป็นรายการค่าบริการเลย (ปุ่ม "ค่าบริการ" ด้านบน)
@@ -23,23 +29,18 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   const initialKind = type === 'service' ? 'service' : type === 'goods' ? 'goods' : ''
   const supabase = await createClient()
 
-  const [{ data: { user } }, products, { data: categories }, { data: units }, { data: suppliers }] = await Promise.all([
+  const [{ data: { user } }, catalog, lots, { data: categories }, { data: units }, { data: suppliers }] = await Promise.all([
     supabase.auth.getUser(),
-    // ไล่ดึงทีละหน้า — supabase ตัดที่ 1000 แถว ส่วนร้านมีสินค้าเกินนั้นแล้ว
-    fetchAll((from, to) =>
-      supabase
-        .from('products')
-        .select(COLUMNS)
-        // ตัวที่ถูกยุบไปเป็นหน่วยของสินค้าอื่นแล้ว ไม่ต้องโผล่ในรายการสินค้า (ดูได้ที่หน้าหน่วยขาย)
-        .is('replaced_by_unit_id', null)
-        .order('name')
-        .order('id')   // ชื่อสินค้าซ้ำได้ ต้องมีคีย์ไม่ซ้ำปิดท้าย ไม่งั้นแถวซ้ำ/หายระหว่างหน้า
-        .range(from, to)
-    ),
+    // หน้านี้โหลดใหม่ทุกครั้งที่แก้สินค้าในตาราง — ตัวสินค้าใช้สำเนา ดึงสดแค่สต็อก (ดู lib/catalog)
+    getCatalog(supabase),
+    fetchLots(supabase),
     supabase.from('categories').select('*').order('name'),
     supabase.from('units').select('*').order('name'),
     supabase.from('suppliers').select('id, name').order('name'),
   ])
+
+  // ตัวที่ถูกยุบไปเป็นหน่วยของสินค้าอื่นแล้ว ไม่ต้องโผล่ในรายการสินค้า (ดูได้ที่หน้าหน่วยขาย)
+  const products = withLots(catalog.filter((p) => !p.replaced_by_unit_id).map(tableRow), lots)
 
   // ไฟล์สต็อก Shopee ต้องใช้กฎกันชนเดียวกับที่ตั้งไว้ในหน้าตั้งค่า (ตั้งได้แม้ยังไม่ได้ต่อ API)
   const shopeeRule = await getStockRule('shopee')

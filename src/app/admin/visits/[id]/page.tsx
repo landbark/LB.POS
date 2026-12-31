@@ -1,7 +1,8 @@
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { fetchAll } from '@/lib/supabase/fetch-all'
+import { fetchLots, getCatalog, withLots } from '@/lib/catalog'
+import { isClinicOnly } from '@/lib/clinic'
 import VisitDetail from './VisitDetail'
 import { graceDaysFrom } from '@/lib/vaccines'
 import type { ClinicDocument, VisitAttachment } from '@/lib/types'
@@ -32,17 +33,10 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
     if (acuCase) redirect(`/admin/acu/cases/${acuCase.id}/treat`)
   }
 
-  const [products, { data: history }, { data: vaccinations }, { data: vaccines }, { data: diagnosisCatalog }, { data: profile }, { data: notifySettings }, { data: attachmentRows }, { data: docs }] = await Promise.all([
-    // ไล่ดึงทีละหน้า — supabase ตัดที่ 1000 แถว ยาหลายตัวเรียงตามชื่อแล้วตกขอบหายไปจากช่องสั่งจ่าย
-    fetchAll((from, to) =>
-      supabase
-        .from('products')
-        .select('id, name, unit, price, is_service, clinic_only, is_vaccine, booster_type, booster_interval_days, categories(name, clinic_only, is_vaccine), product_lots(quantity)')
-        .eq('active', true)
-        .order('name')
-        .order('id')   // ชื่อสินค้าซ้ำได้ ต้องมีคีย์ไม่ซ้ำปิดท้าย ไม่งั้นแถวซ้ำ/หายระหว่างหน้า
-        .range(from, to)
-    ),
+  const [catalog, lots, { data: history }, { data: vaccinations }, { data: vaccines }, { data: diagnosisCatalog }, { data: profile }, { data: notifySettings }, { data: attachmentRows }, { data: docs }] = await Promise.all([
+    // หน้านี้โหลดใหม่ทุกครั้งที่กดบันทึก — ตัวสินค้าใช้สำเนา ดึงสดแค่สต็อก (ดู lib/catalog)
+    getCatalog(supabase),
+    fetchLots(supabase),
     // ประวัติการรักษาครั้งก่อนของสัตว์ตัวนี้
     supabase
       .from('visits')
@@ -78,6 +72,12 @@ export default async function VisitPage({ params }: { params: Promise<{ id: stri
     const urlByPath = new Map((signed ?? []).map((s) => [s.path, s.signedUrl]))
     attachments = rawAttachments.map((a) => ({ ...a, url: urlByPath.get(a.path) ?? null }))
   }
+
+  // ช่องสั่งจ่ายค้นได้แค่บริการกับของคลินิก (ดู matchProducts ใน VisitDetail) ของเพ็ทช็อปไม่ต้องส่งไป browser
+  const products = withLots(
+    catalog.filter((p) => p.active && (p.is_service || isClinicOnly(p))),
+    lots,
+  )
 
   // น้ำหนักครั้งก่อน — ไว้เทียบว่าขึ้นหรือลง
   const previous = (history ?? []).find((h) => h.weight != null)
