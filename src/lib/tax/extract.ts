@@ -7,7 +7,8 @@ export const TAX_MODEL = () => process.env.TAX_ANTHROPIC_MODEL || 'claude-opus-5
 
 
 export interface Extraction {
-  kind: 'purchase' | 'unreadable'
+  /** not_expense = ใบสั่งซื้อ/ใบเสนอราคาล้วน ๆ ยังไม่ใช่หลักฐานซื้อ — ไม่บันทึก */
+  kind: 'purchase' | 'not_expense' | 'unreadable'
   vendor: string
   /** ชื่อซัพพลายเออร์ใน POS ที่ตรงกับเอกสาร — "" = ไม่มีตัวไหนตรง */
   supplier: string
@@ -26,7 +27,7 @@ export interface Extraction {
 const outputSchema = (supplierNames: string[]) => ({
   type: 'object',
   properties: {
-    kind: { type: 'string', enum: ['purchase', 'unreadable'] },
+    kind: { type: 'string', enum: ['purchase', 'not_expense', 'unreadable'] },
     vendor: { type: 'string' },
     supplier: { type: 'string', enum: [...new Set(['', ...supplierNames])] },
     document_date: { type: 'string' },
@@ -74,6 +75,8 @@ export async function extract(images: ImageInput[], supplierNames: string[] = []
     '  category: best match from the enum.',
     '  document_types: every type this document set states on its face (a combined "ใบส่งของ/ใบกำกับภาษี/ใบเสร็จรับเงิน" form lists all three). Use "quotation" for ใบเสนอราคา.',
     '  po_number: the shop\'s own purchase order number if it appears anywhere (printed in remarks or handwritten): "PO" followed by about 13 digits, e.g. PO1796648491930. Copy it exactly without spaces; "" if none. Ignore the supplier\'s own order/invoice numbers.',
+    '',
+    'kind = "not_expense" when the document is ONLY a purchase order (ใบสั่งซื้อ) or ONLY a quotation (ใบเสนอราคา): nothing has been bought or paid yet. Judge by the title printed on the document, not by the word PO or an order number appearing somewhere on it. If the document set also includes a delivery note, invoice, tax invoice or receipt, it is "purchase". Fill the other fields as usual.',
     '',
     'kind = "unreadable" if it is not a purchase document (e.g. a sales report or chat screenshot), or too blurry to read the total. Fill the rest with empty/zero values.',
     '',

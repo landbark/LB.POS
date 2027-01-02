@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import toast from 'react-hot-toast'
 import { linkDocument } from './actions'
 import { DocFlags } from './PurchasePicker'
-import { DOCUMENT_TYPE_LABEL, formatBaht, type PurchaseDoc, type PurchaseDocStatus } from '@/lib/tax/types'
+import { DOCUMENT_TYPE_LABEL, formatBaht, purchaseTolerance, type PurchaseDoc, type PurchaseDocStatus } from '@/lib/tax/types'
 
 type Unlinked = PurchaseDoc & { supplier_id: string | null }
 
@@ -41,7 +41,7 @@ export default function PurchaseStatusList({ purchases, unlinked, filter }: {
   const router = useRouter()
   const [busy, setBusy] = useState<string | null>(null)
 
-  const complete = (p: PurchaseDocStatus) => p.hasTaxInvoice && p.hasReceipt
+  const complete = (p: PurchaseDocStatus) => p.hasTaxInvoice && p.hasReceipt && p.amountCovered
   const missingCount = purchases.filter((p) => !complete(p)).length
   const shown = purchases.filter((p) => (filter === 'all' ? true : filter === 'complete' ? complete(p) : !complete(p)))
 
@@ -105,7 +105,7 @@ export default function PurchaseStatusList({ purchases, unlinked, filter }: {
                         <button type="button" disabled={busy === d.id} onClick={() => link(d.id, null)} className="shrink-0 text-gray-400 hover:text-red-600 disabled:opacity-50" aria-label="ยกเลิกการผูก">✕</button>
                       </li>
                     ))}
-                    {Math.abs(diff) > Math.max(5, p.total_cost * 0.02) && (
+                    {Math.abs(diff) > purchaseTolerance(p.total_cost) && (
                       <li className="text-[11px] text-amber-700 px-1">
                         ยอดเอกสาร ฿{formatBaht(p.docTotal, 2)} {diff > 0 ? 'มากกว่า' : 'น้อยกว่า'}ใบนำเข้า ฿{formatBaht(Math.abs(diff), 2)}
                         {diff < 0 ? ' — อาจยังมีบิลอีกใบ' : ''}

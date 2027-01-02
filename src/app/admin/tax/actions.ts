@@ -9,6 +9,7 @@ import {
   monthlyIncomeTotal,
   NO_VENDOR,
   PAYMENT_METHODS,
+  purchaseTolerance,
   TAX_TX_COLUMNS,
   type MonthlyIncome,
   type MonthlySalary,
@@ -437,19 +438,23 @@ export async function assignSupplier(keys: string[], supplierId: string): Promis
 const PO_SELECT =
   'id, purchase_number, total_cost, status, created_at, received_at, supplier:suppliers(id, name), tax_transactions(id, amount, transaction_date, status, document_types)'
 
-type PurchaseRow = Omit<PurchaseDocStatus, 'docs' | 'hasTaxInvoice' | 'hasReceipt' | 'docTotal'> & { tax_transactions: PurchaseDoc[] }
+type PurchaseRow = Omit<PurchaseDocStatus, 'docs' | 'hasTaxInvoice' | 'hasReceipt' | 'docTotal' | 'amountCovered'> & { tax_transactions: PurchaseDoc[] }
 
 function toDocStatus({ tax_transactions, ...rest }: PurchaseRow): PurchaseDocStatus {
   // "อาจซ้ำ" ยังไม่ได้ตัดสิน ไม่นับ · "เอกสารประกอบ" นับชนิดเอกสารแต่ไม่นับยอด
   const docs = (tax_transactions ?? []).filter((d) => d.status !== 'duplicate')
   const types = new Set(docs.flatMap((d) => d.document_types ?? []))
+  const totalCost = Number(rest.total_cost)
+  const docTotal = docs.filter((d) => d.status !== 'attached').reduce((s, d) => s + Number(d.amount), 0)
   return {
     ...rest,
-    total_cost: Number(rest.total_cost),
+    total_cost: totalCost,
     docs,
     hasTaxInvoice: types.has('tax_invoice'),
     hasReceipt: types.has('receipt'),
-    docTotal: docs.filter((d) => d.status !== 'attached').reduce((s, d) => s + Number(d.amount), 0),
+    docTotal,
+    // บิลเกินยอดใบนำเข้าไม่กัน (เช่น บิลรวม VAT แต่ทุนใน POS ไม่รวม) — กันเฉพาะบิลยังมาไม่ครบ
+    amountCovered: docTotal >= totalCost - purchaseTolerance(totalCost),
   }
 }
 

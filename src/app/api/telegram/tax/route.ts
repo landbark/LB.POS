@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { DOCUMENT_TYPE_LABEL, suspiciousDate } from '@/lib/tax/types'
+import { DOCUMENT_TYPE_LABEL, purchaseTolerance, suspiciousDate } from '@/lib/tax/types'
 import { extract, todayBangkok, TAX_MODEL, type Extraction, type ImageInput } from '@/lib/tax/extract'
 import { TAX_RECEIPT_BUCKET } from '@/lib/tax/receipts'
 
@@ -121,7 +121,7 @@ type PurchaseMatch = {
   how: 'po_number' | 'amount'
 }
 
-const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(5, b * 0.02)
+const close = (a: number, b: number) => Math.abs(a - b) <= purchaseTolerance(b)
 
 // หาใบนำเข้าของเอกสารนี้: 1) เลข PO บนเอกสาร (เชื่อได้) 2) บริษัทเดียวกัน + ยอดใกล้เคียง ช่วงวันใกล้กัน มีใบเดียวเท่านั้น
 async function matchPurchase(x: Extraction, supplierId: string | null, date: string, amount: number): Promise<PurchaseMatch | null> {
@@ -361,7 +361,12 @@ export async function POST(request: NextRequest) {
 
     const suppliers = await loadSuppliers()
     const x = await extract(images, suppliers.map((s) => s.name))
-    if (x.kind === 'purchase' && x.amount > 0) await handlePurchase(chatId, message.message_id, images[0], x, suppliers)
+    const quotationOnly = x.document_types.length > 0 && x.document_types.every((t) => t === 'quotation')
+    if (x.kind === 'not_expense' || (x.kind === 'purchase' && quotationOnly)) {
+      await sendMessage(chatId,
+        'ใบนี้เป็นใบสั่งซื้อ/ใบเสนอราคา ยังไม่ใช่หลักฐานการซื้อ — ไม่ได้บันทึกครับ\n'
+        + 'ส่งเฉพาะใบกำกับภาษีกับใบเสร็จรับเงินก็พอ ถ้าอ่านผิด บันทึกเองได้ใน POS')
+    } else if (x.kind === 'purchase' && x.amount > 0) await handlePurchase(chatId, message.message_id, images[0], x, suppliers)
     else await sendMessage(chatId, 'อ่านรูปนี้ไม่ออก ลองถ่ายใหม่ให้ชัดขึ้น หรือบันทึกเองใน POS\n(บอทรับเฉพาะบิลฝั่งซื้อ — ยอดขายหน้าร้านดึงจาก POS ให้เองแล้ว)')
   } catch (err) {
     console.error('[tax bot] processing error:', err)

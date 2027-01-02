@@ -9,7 +9,7 @@ export default async function TaxPurchasesPage({ searchParams }: { searchParams:
     <div className="space-y-4">
       <h2 className="text-lg font-semibold text-gray-900">เอกสารของใบนำเข้า</h2>
       <p className="text-xs text-gray-500">
-        ใบนำเข้าใน POS แต่ละใบได้ใบกำกับภาษี / ใบเสร็จแล้วหรือยัง — นับจากเอกสารที่ผูกไว้ (ส่งรูปเข้าบอท แล้วเลือกใบนำเข้าตอนตรวจ หรือกด &ldquo;ผูก&rdquo; จากรายการแนะนำด้านล่าง)
+        ใบนำเข้าใน POS แต่ละใบได้ใบกำกับภาษี / ใบเสร็จ ครบตามยอดแล้วหรือยัง — นับจากเอกสารที่ผูกไว้ (ส่งรูปเข้าบอท แล้วเลือกใบนำเข้าตอนตรวจ หรือกด &ldquo;ผูก&rdquo; จากรายการแนะนำด้านล่าง)
       </p>
       <PurchaseStatusList purchases={purchases} unlinked={unlinked} filter={filter} />
     </div>

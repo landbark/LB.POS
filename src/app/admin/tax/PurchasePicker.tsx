@@ -2,13 +2,12 @@
 
 import { useEffect, useState } from 'react'
 import { getPurchaseOptions } from './actions'
-import { formatBaht, type LinkedPurchase, type PurchaseDocStatus } from '@/lib/tax/types'
+import { formatBaht, purchaseTolerance, type LinkedPurchase, type PurchaseDocStatus } from '@/lib/tax/types'
 
 const thDate = (iso: string) => new Date(iso).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })
 
-// ยอดใบนำเข้าคิดจากทุนสินค้าใน POS — มักต่างจากบิลจริงนิดหน่อย (เศษ/ส่วนลด) จึงจับแบบใกล้เคียง
 function close(a: number, b: number) {
-  return Math.abs(a - b) <= Math.max(5, b * 0.02)
+  return Math.abs(a - b) <= purchaseTolerance(b)
 }
 
 export function DocFlags({ hasTaxInvoice, hasReceipt }: { hasTaxInvoice: boolean; hasReceipt: boolean }) {
@@ -59,7 +58,7 @@ export default function PurchasePicker({
 
   // ใบที่ผูกอยู่แต่อยู่นอกช่วงวัน ยังต้องเห็น
   const list = value && !options.some((o) => o.id === value.id)
-    ? [{ ...value, status: 'received', received_at: null, supplier: null, docs: [], hasTaxInvoice: false, hasReceipt: false, docTotal: 0 } as PurchaseDocStatus, ...options]
+    ? [{ ...value, status: 'received', received_at: null, supplier: null, docs: [], hasTaxInvoice: false, hasReceipt: false, docTotal: 0, amountCovered: false } as PurchaseDocStatus, ...options]
     : options
 
   if (list.length === 0) return <p className="text-xs text-gray-400">ไม่มีใบนำเข้าของบริษัทนี้ช่วงวันที่เอกสาร (±2 เดือน)</p>

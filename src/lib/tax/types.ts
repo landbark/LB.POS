@@ -169,6 +169,11 @@ export function suspiciousDate(isoDate: string, reference = new Date()): string 
   return null
 }
 
+/** ยอดใบนำเข้าคิดจากทุนสินค้าใน POS — มักต่างจากบิลจริงนิดหน่อย (เศษ/ส่วนลด) จึงเผื่อ 2% หรือ 5 บาท */
+export function purchaseTolerance(totalCost: number) {
+  return Math.max(5, totalCost * 0.02)
+}
+
 /** เอกสารที่ผูกกับใบนำเข้า — นับชนิดเอกสารจากรายการที่ไม่ใช่ "อาจซ้ำ" */
 export interface PurchaseDoc {
   id: string
@@ -191,4 +196,6 @@ export interface PurchaseDocStatus {
   hasReceipt: boolean
   /** ยอดเอกสารที่นับเป็นรายจ่าย (ยืนยัน/รอตรวจ) — เทียบกับยอดใบนำเข้า */
   docTotal: number
+  /** ยอดเอกสารถึงยอดใบนำเข้าแล้ว — บางบริษัทแยก 1 ใบสั่งซื้อเป็นหลายบิล มีบิลแรกใบเดียวยังไม่ถือว่าครบ */
+  amountCovered: boolean
 }
